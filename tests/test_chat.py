@@ -58,7 +58,7 @@ def test_plan_rejects_and_notes():
     a = plan(I("order_total", [("purple", 1)]), ST, W, 8)    # not on the table: sent, with a note
     assert a.kind == "send" and "紫色" in a.text
     a = plan(I("answer", choice="return"), ST, W, 8)          # no question: says so, with the progress
-    assert a.kind == "say" and a.text.startswith("目前沒有待回答的問題。") and "還要：紅色 2" in a.text
+    assert a.kind == "say" and a.text.startswith("目前沒有要回答的問題。") and "還差 紅色 2" in a.text
     assert plan(I("stop"), ST, W, 8).kind == "say" and plan(I("bogus"), ST, W, 8).kind == "say"
 
 
@@ -147,7 +147,7 @@ def test_hold_return_dialogue_replay():
                      "現在做到哪？": I("status")})
     agent = ChatAgent(srv, llm, CFG)
     reports = []
-    assert agent.handle("我要三顆紅色") == ["好的，需求改為 紅色 3。"]
+    assert agent.handle("我要三顆紅色") == ["好的，要 紅色 3。"]
     run_until(w, lambda w: w.ex.skill is not None and w.ex.skill.name == "place" and w.ex.skill.params["nth"] == 2
               and w.ex.skill.phase == "transport")
     agent.handle("總共一紅兩藍")
@@ -817,7 +817,7 @@ def test_finals_chat_after_a_done_order_standby_and_free_questions():
     繼續」 at the standby continues, a free question is answered but never promises a motion."""
     a = plan(I("order_total", [("dark_green", 1)]), DONE, W, 8, "深綠", keep_delivered=True)
     assert a.args == {"counts": {"dark_green": 1}, "mode": "add"}      # 12/02: after a done order, send these too
-    assert a.text == "好的，再送 深綠色 1。（相機上次沒看到深綠色積木，取料前會再看一次，沒有就會問你。）"
+    assert a.text == "好的，再送 深綠色 1。（取料前會再看一次桌面。）"
     a = plan(I("order_total", [("yellow", 1), ("blue", 1), ("dark_green", 1)]), DONE, W, 8, "要黃藍深綠",
              keep_delivered=True)
     assert a.args["mode"] == "add" and "再送 黃色 1、藍色 1、深綠色 1" in a.text
@@ -903,6 +903,39 @@ def test_colours_the_user_never_named_are_asked_back():
     assert plan(I("order_add", [("blue", 2)]), two, W, 8, "兩顆", context="再來幾顆藍色").kind == "send"
 
 
+def test_an_english_order_keeps_the_colours_it_names_and_the_one_first():
+    """12/03 rehearsal: 「two blue one red, red first」 was asked back (the colours were in English, so the guard of
+    12/01 took them as never said); 「兩藍一紅，紅色先」 sent the order without red first."""
+    o = I("order_total", [("blue", 2), ("red", 1)])
+    for text in ("two blue one red, red first", "兩藍一紅，紅色先", "Two BLUE, one red. Red first"):
+        a = plan(o, EMPTY_ST, W, 8, text)
+        assert (a.kind, a.text) == ("send", "好的，要 紅色 1、藍色 2，紅色先放。")
+    assert plan(I("order_total", [("blue", 1), ("red", 1)]), EMPTY_ST, W, 8, "give me two, any order").kind == "say"
+    assert plan(o, ST, W, 8, "兩藍一紅").text.startswith("好的，需求改為")             # a change of an order
+
+def test_a_shortage_answer_or_a_swap_is_taken_without_the_model():
+    """12/03 finals rehearsal: cyan out of reach; 「換藍色」 (blue already in the order) got 「好的」 then a refusal,
+    「黃色好了」 after 「等補料」 a status report. The program reads them: a colour named = substitute, 「等」 = wait;
+    after 「等補料」 (no question) 「換成黃色」 swaps the missing colour."""
+    from agentic_sim.chat.intent import quick_turn
+    q = {"id": 1, "kind": "shortage", "options": ["substitute", "wait"], "missing": {"cyan": 1},
+         "substitute_candidates": ["blue", "yellow", "purple"]}
+    st = dict(ST, question=q, ledger=dict(ST["ledger"], target={"blue": 1, "cyan": 1}, need={"cyan": 1}))
+    assert quick_turn("換藍色", st, W, 1)["substitute_color"] == "blue"
+    assert quick_turn("黃色好了", st, W, 1)["choice"] == "substitute"
+    assert quick_turn("等補料", st, W, 1)["choice"] == "wait"
+    assert quick_turn("換藍色", st, W, None) is None              # the question was not on screen: the usual path
+    assert quick_turn("青色", st, W, 1) is None                   # the missing colour itself: the model reads it
+    assert quick_turn("兩顆藍色", st, W, 1) is None               # a count: an order
+    a = plan(quick_turn("換藍色", st, W, 1), st, W, 8, "換藍色")
+    assert (a.kind, a.args) == ("send", {"id": 1, "choice": "substitute", "color": "blue"})
+    no = dict(q, substitute_candidates=["yellow"])
+    assert plan(quick_turn("換藍色", dict(st, question=no), W, 1), dict(st, question=no), W, 8, "換藍色").reply == "ask"
+    waiting = dict(st, question=None, state="waiting", holding=None)
+    a = quick_turn("黃色好了", waiting, W, None)
+    assert (a.kind, a.args) == ("send", {"counts": {"cyan": 0, "yellow": 1}, "mode": "set"})
+    assert quick_turn("黃色好了", dict(waiting, state="running", skill={"name": "pick"}), W, None) is None
+
 TRAY4 = dict(EMPTY_ST, storage={"red": 2, "blue": 1, "yellow": 1})
 
 
@@ -984,15 +1017,14 @@ def test_an_order_larger_than_the_tray_says_so_and_is_still_sent():
     st = dict(EMPTY_ST, storage={"red": 2, "blue": 3, "yellow": 2}, placement={})
     a = plan(I("order_total", [("red", 4), ("blue", 1)]), st, W, 8, "四顆紅色、一顆藍色")
     assert (a.kind, a.args) == ("send", {"counts": {"red": 4, "blue": 1}, "mode": "total"})
-    assert a.text == ("好的，需求改為 紅色 4、藍色 1。（備料盤目前只看到紅色 2 顆，這張單會缺紅色 2 顆。先送有的，"
-                      "取料前會再看一次，還缺就會問你；想現在改，直接說新的數量。）")
-    assert plan(I("order_total", [("red", 2), ("blue", 1)]), st, W, 8, "兩紅一藍").text == "好的，需求改為 紅色 2、藍色 1。"
+    assert a.text == "好的，要 紅色 4、藍色 1。（備料盤目前只看到紅色 2 顆，先送有的，不夠會再問你。）"
+    assert plan(I("order_total", [("red", 2), ("blue", 1)]), st, W, 8, "兩紅一藍").text == "好的，要 紅色 2、藍色 1。"
     # what is delivered and what is in the hand count toward the order
     going = dict(st, active=True, state="running", storage={"red": 1}, placement={"red": 1},
                  holding={"block": 1, "color": "red"},
                  ledger={"revision": 1, "target": {"red": 2}, "delivered": {"red": 1}, "need": {"red": 1}, "over": {}})
     assert "會缺" not in plan(I("order_add", [("red", 1)]), going, W, 8, "再加一顆紅色").text      # 3 = 1 + 1 held + 1
-    assert "會缺紅色 1 顆" in plan(I("order_add", [("red", 2)]), going, W, 8, "再加兩顆紅色").text
+    assert "只看到紅色 2 顆" in plan(I("order_add", [("red", 2)]), going, W, 8, "再加兩顆紅色").text
     # an empty storage tray with blocks already delivered is known to be empty; nothing seen at all is not judged
     empty = dict(going, storage={}, holding=None, placement={"red": 2},
                  ledger=dict(going["ledger"], delivered={"red": 2}, need={}))
@@ -1000,7 +1032,7 @@ def test_an_order_larger_than_the_tray_says_so_and_is_still_sent():
     assert "會缺" not in plan(I("order_total", [("red", 4)]), EMPTY_ST, W, 8, "四顆紅色").text
     # a colour the scene does not have at all keeps its own note
     a = plan(I("order_total", [("purple", 1), ("red", 3)]), st, W, 8, "一紫三紅")
-    assert "相機上次沒看到紫色積木" in a.text and "只看到紅色 2 顆，這張單會缺紅色 1 顆" in a.text and "紫色 0" not in a.text
+    assert "取料前會再看一次桌面" in a.text and "只看到紅色 2 顆" in a.text and "紫色 0" not in a.text
 
 
 
@@ -1123,5 +1155,12 @@ def test_a_position_pick_with_another_colour_and_the_users_position_word():
     from agentic_sim.chat.intent import said_where
     a = plan(I("order_pick", [("red", 1), ("yellow", 1)], pick_ref="leftmost"), reds4, W, 8, "最左邊那顆紅色和一顆黃色")
     assert a.kind == "send" and a.args["pick"] == {"color": "red", "ref": "leftmost"}
-    assert a.args["counts"] == {"red": 1, "yellow": 1} and a.text.endswith("，再加 黃色 1。")
+    # a pick order adds that one block only (the executor refuses more, 12/03): the yellow is a second command
+    assert a.args["counts"] == {"red": 1} and a.then == [("task_order", {"counts": {"yellow": 1}, "mode": "add"})]
+    assert a.text.endswith("，再加 黃色 1。")
+    two = dict(reds4, storage_blocks=reds4["storage_blocks"] + [dict(reds4["storage_blocks"][0], color="yellow")])
+    b = plan(I("order_pick", [("red", 1), ("yellow", 1)], pick_ref="leftmost"), two, W, 8,
+             "最左邊那顆紅色和最右邊那顆黃色")
+    assert b.kind == "send" and b.args["pick"] == {"color": "red", "ref": "leftmost"} and b.args["counts"] == {"red": 1}
+    assert b.then == [("task_order", {"counts": {"yellow": 1}, "mode": "add", "pick": {"color": "yellow", "ref": "rightmost"}})]
     assert said_where("farthest", "最上面那顆藍色") == "最上面" and said_where("farthest", "最遠的藍色") == "最遠"

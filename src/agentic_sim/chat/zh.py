@@ -130,12 +130,12 @@ class Words:
         if k == "task_done":
             seen, led = e.get("placement") or {}, e["ledger"]["delivered"]
             unseen = {c: n - seen.get(c, 0) for c, n in led.items() if n > seen.get(c, 0)}
-            return (f"完成：放置盤有 {self.counts(seen)}，帳本核對過的交付是 {self.counts(led)}。"
+            return (f"完成：放置盤有 {self.counts(seen)}，確認送達 {self.counts(led)}。"
                     + (f"相機在米盤沒看到：{self.counts(unseen)}（被拿走了，或認不出來）。" if unseen else ""))
         if k == "order_rejected":
             return f"異常：需求沒有套用，帳本維持原樣（{e.get('reason', '')}）。"
         if k == "answer_rejected":
-            return f"異常：回答沒有被接受（{e.get('reason', '')}）。"
+            return "⚠ 這個回答沒有被接受，請從上方問題的選項選一個。"
         if k == "uncertain":
             return f"[進度] ⚠ {self.item(e['color'])}放好了沒有，相機確認不了（{e.get('reason', '')}）。"
         if k == "dropped":
@@ -188,16 +188,15 @@ class Words:
         if not st.get("active"):
             return "目前沒有任務。可以直接說要什麼，例如「我要三顆紅色」。"
         led = st["ledger"]
-        parts = [f"需求（第 {led['revision']} 版）：{self.counts(led['target'])}",
-                 f"已核對交付：{self.counts(led['delivered'])}"]
+        parts = [f"訂單 {self.counts(led['target'])}", f"已送達 {self.counts(led['delivered'])}"]
         if led.get("need"):
-            parts.append(f"還要：{self.counts(led['need'])}")
+            parts.append(f"還差 {self.counts(led['need'])}")
         if led.get("over"):
-            parts.append(f"多交待取回：{self.counts(led['over'])}")
+            parts.append(f"多送的要夾回 {self.counts(led['over'])}")
         h = st.get("holding")
-        parts.append(f"手上：{self.color(h['color'])}" if h else "手上：沒有")
-        state = {"running": "進行中", "waiting": "等待中", "done": "已完成", "idle": "待命"}.get(st.get("state"), "")
-        text = "；".join(parts) + f"。狀態：{state}。"
+        if h:
+            parts.append(f"手上拿著{self.color(h['color'])}")
+        text = "；".join(parts) + ("。已完成。" if st.get("state") == "done" else "。")
         if st.get("waiting_operator"):
             text += " 手臂在停放位待命，處理完請說「好了，繼續」。"
         if st.get("question"):

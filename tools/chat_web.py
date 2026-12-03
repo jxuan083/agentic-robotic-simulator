@@ -135,6 +135,7 @@ class WebChat:
         self.busy = False
         self.question = None          # (text, id, quick replies) shown in the question card
         self.scene = None             # storage blocks for the page's map (task state storage_blocks)
+        self.board = None             # the order board of 展示模式: per colour wanted / delivered, what the arm does now
         self.layout = None            # the real arm: trays, slots, safe zone (to scale on the map)
         self.conn = True
 
@@ -186,11 +187,30 @@ class WebChat:
         if scene != self.scene:
             self.scene = scene
             self.put("scene", scene=scene)
+        board = self._board(st)
+        if board != self.board:
+            self.board = board
+            self.put("board", board=board)
         card = (self.reporter.words.question(qn), qn["id"], quick_replies(qn, self.reporter.words)) if qn else None
         if card != self.question:
             self.question = card
             self.put("question", text=card[0] if card else None, qid=card[1] if card else None,
                      quick=card[2] if card else [])
+
+    def _board(self, st: dict) -> dict | None:
+        """The order at a glance (the page's 展示模式, 12/03: the judges watch the same screen): each colour wanted and
+        delivered, and what the arm does now. None before the first order."""
+        if not st.get("active"):
+            return None
+        w = self.reporter.words
+        led = st.get("ledger") or {}
+        target, got = led.get("target") or {}, led.get("delivered") or {}
+        rows = [{"color": c, "name": w.color(c), "n": int(n), "got": int(got.get(c, 0))} for c, n in target.items() if n]
+        rows += [{"color": c, "name": w.color(c), "n": 0, "got": int(n)} for c, n in got.items() if n and not target.get(c)]
+        sk = st.get("skill") or {}
+        return {"rows": rows, "state": st.get("state"), "done": bool(led.get("done")), "revision": led.get("revision"),
+                "skill": sk.get("name"), "purpose": sk.get("purpose"), "nth": sk.get("nth"),
+                "color": w.color(sk["color"]) if sk.get("color") else "", "question": bool(st.get("question"))}
 
     def _scene(self, blocks, frame, pan, placement, target=None, skipped=None, slots=None, placed=None) -> dict:
         w = self.reporter.words
@@ -323,7 +343,7 @@ class WebChat:
             self.scene = self._scene(r.get("storage_blocks") or [], self.cfg.get("pick_frame"), r.get("pan_xy"),
                                      r.get("placement"), placed=r.get("placement_blocks"))
             self.put("scene", scene=self.scene)
-            return [f"[系統] 重新開始：帳本清空。D455 看到：粉盤 {w.counts(r.get('storage'))}，"
+            return [f"[系統] 重新開始：訂單清空。D455 看到：粉盤 {w.counts(r.get('storage'))}，"
                     f"米盤 {w.counts(r.get('placement'))}。可以下單了。"]
         if name == "jog":
             self._control("jog_start")

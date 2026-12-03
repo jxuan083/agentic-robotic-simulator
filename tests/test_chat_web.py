@@ -141,7 +141,7 @@ def test_http_page_send_and_events():
                 got.append(json.loads(line[6:]))
         r.close()
         assert [m["kind"] for m in got][:2] == ["ready", "user"]
-        assert any(m["kind"] == "lines" and m["lines"][0]["text"] == "好的，需求改為 紅色 1。" for m in got)
+        assert any(m["kind"] == "lines" and m["lines"][0]["text"] == "好的，要 紅色 1。" for m in got)
     finally:
         srv.shutdown()
 

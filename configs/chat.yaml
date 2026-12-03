@@ -25,16 +25,17 @@ free_chat: false
 progress_reports: true            # report each motion as it starts ([進度] 正在夾取第一顆紅色積木…)
 poll_s: 0.25                      # how often the chat CLI reads new executor events
 max_count: 8                      # largest count per colour in one order (scene holds at most 8 blocks)
-# Palette colour id -> Traditional Chinese name and the words users may use for it (configs/palettes/block_colors.yaml)
+# Palette colour id -> Traditional Chinese name and the words users may use for it (configs/palettes/block_colors.yaml);
+# English words in lower case (matched case-insensitively): an English order keeps the colours it names
 colors:
-  red:         {zh: 紅色, words: [紅, 紅色, 紅的]}
-  orange:      {zh: 橘色, words: [橘, 橘色, 橙, 橙色, 橘的]}
-  yellow:      {zh: 黃色, words: [黃, 黃色, 黃的]}
-  light_green: {zh: 淺綠色, words: [淺綠, 淺綠色, 黃綠, 黃綠色, 草綠]}
-  dark_green:  {zh: 深綠色, words: [深綠, 深綠色, 墨綠]}
-  blue:        {zh: 藍色, words: [藍, 藍色, 藍的]}
-  cyan:        {zh: 青色, words: [青, 青色, 藍綠, 藍綠色]}   # 「水藍」 may mean light blue too: asked back
-  purple:      {zh: 紫色, words: [紫, 紫色, 紫的]}
+  red:         {zh: 紅色, words: [紅, 紅色, 紅的, red]}
+  orange:      {zh: 橘色, words: [橘, 橘色, 橙, 橙色, 橘的, orange]}
+  yellow:      {zh: 黃色, words: [黃, 黃色, 黃的, yellow]}
+  light_green: {zh: 淺綠色, words: [淺綠, 淺綠色, 黃綠, 黃綠色, 草綠, light green, lime]}
+  dark_green:  {zh: 深綠色, words: [深綠, 深綠色, 墨綠, dark green]}
+  blue:        {zh: 藍色, words: [藍, 藍色, 藍的, blue]}
+  cyan:        {zh: 青色, words: [青, 青色, 藍綠, 藍綠色, cyan, teal]}   # 「水藍」 may mean light blue too: asked back
+  purple:      {zh: 紫色, words: [紫, 紫色, 紫的, purple, violet]}
   # The finals plush toy (docs/plush.md), ordered like a colour ({color: plush, count: 1}); on
   # the real arm the executor gives it to the ACT skill. object: named by itself in replies (not "...積木").
-  plush:       {zh: 柴犬玩偶, object: true, words: [柴犬, 柴犬玩偶, 狗狗, 小狗, 玩偶, 布偶, 電車, 江之電, 小熊]}
+  plush:       {zh: 柴犬玩偶, object: true, words: [柴犬, 柴犬玩偶, 狗狗, 小狗, 玩偶, 布偶, 電車, 江之電, 小熊, shiba, dog, puppy, plush]}

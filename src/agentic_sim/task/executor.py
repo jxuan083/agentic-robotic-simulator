@@ -484,7 +484,9 @@ class TaskExecutor:
                     stock[c] = stock.get(c, 0) + 1
         delivered = {c: n for c, n in led.delivered.items() if n}
         options = tuple((self.cfg.get("shortage") or {}).get("options") or SHORTAGE_OPTIONS)
-        candidates = [c for c in stock if c not in led.target]
+        # any colour left in the tray but the missing ones: one already in the order too (12/03: cyan out of reach,
+        # 「換藍色」 with blue in the order was refused as an unknown colour)
+        candidates = [c for c in stock if c not in needed]
         txt = ("Delivered " + (", ".join(f"{n} {c}" for c, n in delivered.items()) or "nothing") +
                "; still missing " + ", ".join(f"{n} {c}" for c, n in needed.items()) +
                " and none left in the storage tray. Left there: " +

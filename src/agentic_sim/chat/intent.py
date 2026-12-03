@@ -155,6 +155,7 @@ class Action:
     reply: str = ""                    # for say: ask (asks back, waits for more) / reject (cannot do it) / info
                                        # (status, stop, no open question) / error (could not understand the model)
     followup: str = ""                 # ask for a missing parameter of a chosen disposal: "xy" (place_at) / "color"
+    then: list = field(default_factory=list)   # more (cmd, args) sent after this one: 「最左邊那顆藍色和最右邊那顆黃色」
 
 
 def _items(intent: dict) -> dict:
@@ -200,6 +201,60 @@ REF_WORDS = (("top_left", "左上"), ("top_right", "右上"), ("bottom_left", "�
              ("nearest", "最近|下面|下方"))
 
 
+WAIT_WORDS = re.compile(r"等|補料|wait", re.I)
+REDUCE_WORDS = re.compile(r"不用了|不要了|算了|減少|少送|reduce", re.I)
+SWAP_WORDS = re.compile(r"換|改|好了|就好|吧|instead|switch|change|use", re.I)
+DIGIT = re.compile(r"\d")
+
+
+def quick_turn(text: str, st: dict, words, shown=None):
+    """What the program can take without the model (12/03 rehearsal: 「換藍色」「黃色好了」 got a status report or a
+    refusal). A shortage question on screen: one colour named = substitute it, 「等」 = wait, 「不用了」 = reduce. No
+    question, one colour still missing after 「等補料」: 「換成黃色」 swaps it. Returns the model's intent dict (planned
+    and checked as usual), a ready Action, or None (the model reads the sentence)."""
+    said = said_colors(text, words) - {"plush"}
+    if "cyan" in said and "藍綠" in text:
+        said -= {"blue"}
+    if COUNT_SAID.search(text) or DIGIT.search(text) or ref_in(text) or len(said) > 1:
+        return None                      # counts, positions, several colours: an order, the model reads it
+    q = st.get("question")
+    if q:
+        if q.get("kind") != "shortage" or shown != q["id"]:
+            return None
+        opts = q.get("options") or []
+        base = {"intent": "answer", "items": [], "question_id": q["id"], "choice": None, "substitute_color": None,
+                "xy": None, "reply": ""}
+        if not said:
+            for choice, pat in (("wait", WAIT_WORDS), ("reduce", REDUCE_WORDS)):
+                if choice in opts and pat.search(text):
+                    return {**base, "choice": choice}
+            return None
+        c = next(iter(said))
+        if "substitute" in opts and c not in (q.get("missing") or {}):
+            return {**base, "choice": "substitute", "substitute_color": c}
+        return None
+    led = st.get("ledger") or {}
+    need = {c: n for c, n in (led.get("need") or {}).items() if n}
+    waiting = st.get("state") == "waiting" or (st.get("skill") or {}).get("name") == "observe"
+    if st.get("active") and len(said) == 1 and len(need) == 1 and waiting and not st.get("holding") \
+            and SWAP_WORDS.search(text) and next(iter(said)) not in need:
+        c, (m, n) = next(iter(said)), next(iter(need.items()))
+        target = dict(led.get("target") or {})
+        return Action("send", f"好的，還差的{words.color(m)} {n} 顆改成{words.color(c)}。", "task_order",
+                      {"counts": {m: target.get(m, 0) - n, c: target.get(c, 0) + n}, "mode": "set"}, "order_set")
+    return None
+
+
+def refs_in(text: str) -> list:
+    """Every position said, in the order said: [(index, ref)]. 「最左邊那顆藍色和最右邊那顆黃色」 -> leftmost, rightmost."""
+    found = []
+    for ref, w in REF_WORDS:
+        for m in re.finditer(w, text):
+            if not any(i <= m.start() < j for i, _, j in found):
+                found.append((m.start(), ref, m.end()))
+    return [(i, r) for i, r, _ in sorted(found)]
+
+
 def ref_in(text: str) -> str | None:
     for ref, words in REF_WORDS:
         if re.search(words, text):
@@ -220,7 +275,8 @@ def carry_pick_ref(intent: dict, text: str, prev: str, words) -> dict:
 
 def said_colors(text: str, words) -> set:
     """Colours the user actually said (not the model's items)."""
-    return {c for c, v in words.cfg.items() if any(w in text for w in v.get("words", []))}
+    low = text.lower()       # English words in lower case: "Red first"
+    return {c for c, v in words.cfg.items() if any(w in low for w in v.get("words", []))}
 
 
 SIMPLE_VERB = re.compile(r"^(請|麻煩)?(你)?(幫我|幫忙|給我|我要|我想要)?(夾|拿|要|來)?(一|1)?[顆個]?$")
@@ -375,13 +431,15 @@ def ambiguity(text: str, intent: dict, st: dict, words, context: str = "") -> st
     return None
 
 
-FIRST = re.compile(r"先(?:放|送|拿|交)?\s*(?P<a>[^，。,\s]{1,4}?)(?:色|的)?(?=[，。,\s]|$)|(?P<b>[^，。,\s]{1,4}?)(?:色|的)?\s*先(?:放|送|拿|交)")
+FIRST = re.compile(r"先(?:放|送|拿|交)?\s*(?P<a>[^，。,\s]{1,4}?)(?:色|的)?(?=[，。,\s]|$)"
+                   r"|(?P<b>[^，。,\s]{1,4}?)(?:色|的)?\s*先(?:放|送|拿|交|(?=[，。,\s]|$))"
+                   r"|(?P<c>[a-z]+(?: green)?)(?: ones?| blocks?)? first\b|\bfirst (?:the )?(?P<d>[a-z]+(?: green)?)", re.I)
 
 
 def first_color(text: str, words) -> str | None:
-    """The colour the user wants placed first ("藍色先放", "先放藍色"), from the text itself."""
+    """The colour the user wants placed first ("藍色先放", "先放藍色", "紅色先", "red first"), from the text itself."""
     for m in FIRST.finditer(text):
-        said = (m.group("a") or m.group("b") or "").strip()
+        said = (m.group("a") or m.group("b") or m.group("c") or m.group("d") or "").strip().lower()
         for c, v in words.cfg.items():
             if said and any(said == w or said == w.rstrip("色的") for w in v.get("words", [])):
                 return c
@@ -497,7 +555,8 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
             items = {first: items[first], **{c: n for c, n in items.items() if c != first}}
             new = Ledger.compose(target, items, mode)
         if mode == "total":
-            confirm = f"好的，需求改為 {words.counts(new)}" + (f"，{words.color(first)}先放。" if first in items else "。")
+            head = "好的，需求改為" if any(target.values()) else "好的，要"    # the first order is not a change
+            confirm = f"{head} {words.counts(new)}" + (f"，{words.color(first)}先放。" if first in items else "。")
         elif mode == "set":   # only the change: the order it applies to may differ from what was read (reported later)
             parts = [f"{words.color(c)}改為 {n} 顆" if n else f"不要{words.color(c)}" for c, n in items.items()]
             confirm = f"好的，{'、'.join(parts)}，其他顏色不變。"
@@ -510,14 +569,11 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
                             f"或改需求把它算進去。）")
         missing = [c for c, n in items.items() if n > 0 and c not in scene]
         if missing:
-            confirm += (f"（相機上次沒看到{'、'.join(words.item(c) for c in missing)}，取料前會再看一次，"
-                        f"沒有就會問你。）")
+            confirm += "（取料前會再看一次桌面。）"
         gap = {c: hw for c, hw in stock_gap(new, st).items() if c not in missing}
         if gap:    # said before the arm starts; the order goes out as it is (the tray may have changed since)
             have = "、".join(f"{words.color(c)} {h} 顆" for c, (h, w) in gap.items())
-            lack = "、".join(f"{words.color(c)} {w - h} 顆" for c, (h, w) in gap.items())
-            confirm += (f"（備料盤目前只看到{have}，這張單會缺{lack}。先送有的，取料前會再看一次，還缺就會問你；"
-                        f"想現在改，直接說新的數量。）")
+            confirm += f"（備料盤目前只看到{have}，先送有的，不夠會再問你。）"
         return Action("send", confirm, "task_order", {"counts": items, "mode": mode}, k)
     if k == "order_pick":
         if guessed_colors(text, intent, st, words, context):     # 「我要最左邊那顆」: the model picked a colour
@@ -525,11 +581,26 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
         items = {c: n for c, n in _items(intent).items() if n > 0}
         pc = pick_color(text, items, words) if len(items) > 1 and intent.get("pick_ref") in REFS else None
         if pc:     # 「上面那顆藍色和一顆紫色」 (12/02): that blue by position, the purple as a plain order
-            act = plan_pick({**intent, "items": [{"color": pc, "count": 1}]}, st, words, max_count, target, scene, text)
+            first = refs_in(text)
+            ref1 = first[0][1] if first else intent.get("pick_ref")
+            act = plan_pick({**intent, "pick_ref": ref1, "items": [{"color": pc, "count": 1}]}, st, words, max_count,
+                            target, scene, text)
             if act.kind != "send":
                 return act
             rest = {c: n for c, n in items.items() if c != pc}
-            act.args = {**act.args, "counts": {**act.args["counts"], **rest}}
+            # a pick order adds that one block only (the executor refuses more, 12/03): the rest is its own command
+            tail = text[first[1][0]:] if len(first) > 1 else ""
+            if tail and len(rest) == 1 and sum(rest.values()) == 1:   # 「最左邊那顆藍色和最右邊那顆黃色」: two picks
+                c2 = next(iter(rest))
+                act2 = plan_pick({**intent, "pick_ref": first[1][1], "items": [{"color": c2, "count": 1}]}, st, words,
+                                 max_count, Ledger.compose(target, {pc: 1}, "add"), scene, tail)
+                if act2.kind != "send":
+                    act.text = act.text.rstrip("。") + f"。{act2.text}"
+                    return act
+                act.then = [(act2.cmd, act2.args)]
+                act.text = act.text.rstrip("。") + "，再" + act2.text.removeprefix("好的，")
+                return act
+            act.then = [("task_order", {"counts": rest, "mode": "add"})]
             act.text = act.text.rstrip("。") + f"，再加 {words.counts(rest)}。"
             return act
         return plan_pick(intent, st, words, max_count, target, scene, text)
@@ -537,7 +608,9 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
         if not q:
             if st.get("waiting_operator"):
                 return info("目前沒有待回答的問題。手臂在停放位待命，處理完請說「好了，繼續」。")
-            return info("目前沒有待回答的問題。" + words.status(st))
+            need = (st.get("ledger") or {}).get("need") or {}
+            return info("目前沒有要回答的問題。" + (f"還差 {words.counts(need)}；要換顏色請說「{words.color(next(iter(need)))}改成黃色」"
+                                                  f"這樣的句子。" if need else "要改訂單，直接說新的數量。"))
         qid = intent.get("question_id")
         if qid is not None and int(qid) != int(q["id"]):
             return ask(f"問題 {qid} 已經過期，目前的問題是：{words.question(q)}")
@@ -551,6 +624,10 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
                 return Action("say", "要換成哪個顏色？", intent=k, reply="ask", followup="color")
             if c not in scene:
                 return rej(f"場景中沒有{words.item(c)}，請換別的顏色。")
+            cands = q.get("substitute_candidates")
+            if cands is not None and c not in cands:     # the executor would refuse it after a 「好的」 (12/03)
+                ok = "、".join(words.color(x) for x in cands) or "沒有"
+                return ask(f"{words.item(c)}不能拿來替代（備料盤沒有可以夾的）。可以換：{ok}；或選「等補料」。")
             args["color"] = c
         if choice == "place_at":
             xy = intent.get("xy")

@@ -244,6 +244,59 @@ presets:
     pan_xy: *id004
     pick_frame: *id005
     storage_blocks: *id006
+  f_empty:        # eight blocks in the storage tray, no order yet
+    active: false
+    colors_in_scene: [red, blue, yellow, cyan, purple, light_green, dark_green]
+    storage: {red: 1, blue: 2, yellow: 1, cyan: 1, purple: 2, light_green: 1, dark_green: 1}
+    ledger: {revision: 0, target: {}, delivered: {}, need: {}, over: {}}
+  f_running:      # order red 1 + blue 2 under way, red delivered
+    active: true
+    state: running
+    colors_in_scene: [red, blue, yellow, cyan, purple, light_green, dark_green]
+    ledger: {revision: 1, target: {red: 1, blue: 2}, delivered: {red: 1}, need: {blue: 2}, over: {}}
+    holding: null
+    question: null
+  f_short:        # a blue was taken away while the arm reached for it: one blue short
+    active: true
+    state: waiting
+    colors_in_scene: [red, blue, yellow, cyan, purple, light_green, dark_green]
+    ledger: {revision: 1, target: {red: 1, blue: 2}, delivered: {red: 1, blue: 1}, need: {blue: 1}, over: {}}
+    holding: null
+    question: {id: 1, kind: shortage, rev: 1, options: [substitute, wait], delivered: {red: 1, blue: 1},
+               missing: {blue: 1}, available: {yellow: 1, cyan: 1, purple: 2, light_green: 1, dark_green: 1},
+               substitute_candidates: [yellow, cyan, purple, light_green, dark_green], text: "Delivered ..."}
+  f_short_inorder:  # 12/03: the cyan is out of reach; blue and yellow, already in the order, may stand in
+    active: true
+    state: waiting
+    colors_in_scene: [red, blue, yellow, cyan, purple, light_green, dark_green]
+    ledger: {revision: 3, target: {blue: 1, yellow: 1, cyan: 1}, delivered: {blue: 1, yellow: 1}, need: {cyan: 1},
+             over: {}}
+    holding: null
+    question: {id: 1, kind: shortage, rev: 3, options: [substitute, wait], delivered: {blue: 1, yellow: 1},
+               missing: {cyan: 1}, available: {blue: 2, yellow: 1, purple: 2, cyan: 1, light_green: 1, dark_green: 1},
+               substitute_candidates: [blue, yellow, purple, light_green, dark_green], text: "Delivered ..."}
+  f_waiting:      # 「等補料」 was chosen: no question, the cyan still missing
+    active: true
+    state: waiting
+    colors_in_scene: [red, blue, yellow, cyan, purple, light_green, dark_green]
+    ledger: {revision: 3, target: {blue: 1, yellow: 1, cyan: 1}, delivered: {blue: 1, yellow: 1}, need: {cyan: 1},
+             over: {}}
+    holding: null
+    question: null
+  f_pick:         # act 3: the storage tray with two blues and two yellows (mount frame, m; +y is left)
+    active: false
+    colors_in_scene: [blue, yellow, purple, cyan]
+    storage: {blue: 2, yellow: 2, purple: 1, cyan: 1}
+    ledger: {revision: 0, target: {}, delivered: {}, need: {}, over: {}}
+    pan_xy: [0.023, 0.021]
+    pick_frame: {up: [1.0, 0.0], left: [0.0, 1.0], tie_m: 0.015}
+    storage_blocks:
+      - {block: 0, color: blue, xy: [0.26, 0.15], reachable: true}
+      - {block: 1, color: blue, xy: [0.22, 0.01], reachable: true}
+      - {block: 2, color: yellow, xy: [0.30, 0.10], reachable: true}
+      - {block: 3, color: yellow, xy: [0.21, -0.06], reachable: true}
+      - {block: 4, color: purple, xy: [0.32, 0.04], reachable: true}
+      - {block: 5, color: cyan, xy: [0.27, -0.02], reachable: true}
 cases:
 - group: order
   preset: empty
@@ -754,3 +807,36 @@ cases:
     id: 2
     choice: substitute
     color: yellow
+# ---- 12/03 lab rehearsal: act 1 with a block taken away, act 3 by position, English (presets f_*) ----------------
+# ---- act 1: the order ---------------------------------------------------------------------------------
+- {group: order, preset: f_empty, text: 兩藍一紅，紅色先, expect: send, command: {cmd: task_order, mode: total, counts: {red: 1, blue: 2}}}
+- {group: order, preset: f_empty, text: 我要一顆紅色和兩顆藍色, expect: send, command: {cmd: task_order, mode: total, counts: {red: 1, blue: 2}}}
+- {group: order, preset: f_empty, text: 一藍一紅一黃, expect: send, command: {cmd: task_order, mode: total, counts: {blue: 1, red: 1, yellow: 1}}}
+- {group: order, preset: f_empty, text: 給我兩顆紫色, expect: send, command: {cmd: task_order, mode: total, counts: {purple: 2}}}
+- {group: order, preset: f_running, text: 再加一顆黃色, expect: send, command: {cmd: task_order, mode: add, counts: {yellow: 1}}}
+- {group: order, preset: f_running, text: 藍色改成一顆, expect: send, command: {cmd: task_order, mode: set, counts: {blue: 1}}}
+- {group: status, preset: f_running, text: 現在做到哪？, expect: status}
+# ---- act 1: the arm asks (a block was taken away) -------------------------------------------------------
+- {group: answer, preset: f_short, text: 換成黃色, expect: send, command: {cmd: task_answer, id: 1, choice: substitute, color: yellow}}
+- {group: answer, preset: f_short, text: 黃色好了, expect: send, command: {cmd: task_answer, id: 1, choice: substitute, color: yellow}}
+- {group: answer, preset: f_short, text: 用紫色代替, expect: send, command: {cmd: task_answer, id: 1, choice: substitute, color: purple}}
+- {group: answer, preset: f_short, text: 等補料, expect: send, command: {cmd: task_answer, id: 1, choice: wait}}
+- {group: answer, preset: f_short, text: 我等一下放一顆新的, expect: send, command: {cmd: task_answer, id: 1, choice: wait}}
+- {group: answer, preset: f_short, text: 換紅色, expect: no_send}
+- {group: answer, preset: f_short_inorder, text: 換藍色, expect: send, command: {cmd: task_answer, id: 1, choice: substitute, color: blue}}
+- {group: answer, preset: f_short_inorder, text: 黃色好了, expect: send, command: {cmd: task_answer, id: 1, choice: substitute, color: yellow}}
+- {group: answer, preset: f_waiting, text: 換成黃色, expect: send, command: {cmd: task_order, mode: set, counts: {cyan: 0, yellow: 2}}}
+- {group: answer, preset: f_waiting, text: 黃色好了, expect: send, command: {cmd: task_order, mode: set, counts: {cyan: 0, yellow: 2}}}
+# ---- act 3: one block by position -------------------------------------------------------------------------
+- {group: pick, preset: f_pick, text: 最左邊那顆藍色, expect: send, command: {cmd: task_order, mode: add, counts: {blue: 1}, pick: {color: blue, ref: leftmost}}}
+- {group: pick, preset: f_pick, text: 我要最右邊那顆黃色, expect: send, command: {cmd: task_order, mode: add, counts: {yellow: 1}, pick: {color: yellow, ref: rightmost}}}
+- {group: pick, preset: f_pick, text: 離手臂最近的那顆藍色, expect: send, command: {cmd: task_order, mode: add, counts: {blue: 1}, pick: {color: blue, ref: nearest}}}
+- {group: pick, preset: f_pick, text: 最左邊那顆藍色和最右邊那顆黃色, expect: send, command: {cmd: task_order, mode: add, counts: {blue: 1}, pick: {color: blue, ref: leftmost}}}
+- {group: pick, preset: f_pick, text: 最左邊那顆, expect: clarify, about: color}
+# ---- English --------------------------------------------------------------------------------------------
+- {group: english, preset: f_empty, text: "two blue one red, red first", expect: send, command: {cmd: task_order, mode: total, counts: {red: 1, blue: 2}}}
+- {group: english, preset: f_empty, text: I want one yellow and two purple, expect: send, command: {cmd: task_order, mode: total, counts: {yellow: 1, purple: 2}}}
+- {group: english, preset: f_empty, text: three red blocks please, expect: send, command: {cmd: task_order, mode: total, counts: {red: 3}}}
+- {group: english, preset: f_running, text: add one more yellow, expect: send, command: {cmd: task_order, mode: add, counts: {yellow: 1}}}
+- {group: english, preset: f_short, text: use yellow instead, expect: send, command: {cmd: task_answer, id: 1, choice: substitute, color: yellow}}
+- {group: english, preset: f_short, text: wait for more, expect: send, command: {cmd: task_answer, id: 1, choice: wait}}
