@@ -18,6 +18,7 @@ Each plush: centre and yaw of the footprint (the tram's long axis, mod 180 deg),
 from __future__ import annotations
 
 import json
+import os
 import math
 from pathlib import Path
 
@@ -269,7 +270,7 @@ def scene(bgr, depth_m, cam, quads=None, arm=None):
     for p in plushes:
         p["tray"] = tray_of(p, cam, quads)
         p["state"] = rest_state(p["head"], p["z_top"], p["height_mm"], bgr, cam)
-        if p["state"] == "side":
+        if p["state"] in ("side", "tilted"):     # tilted too (p4: the window band gives the tilted grasp direction)
             p["parts"] = side_parts(p, bgr, cam)
             p["tram_yaw"] = tram_axis(p, bgr, cam)
     mask = image_mask(bgr.shape, cam, plushes) if plushes else None
@@ -308,8 +309,12 @@ CENTRE_TO_FIXED_M = 0.0148
 
 
 def grasp_params() -> dict:
-    """The program grasp parameters (configs/real_plush.json "grasp"; version names a refinement round)."""
-    return {k: v for k, v in config()["grasp"].items() if not k.startswith("_")}
+    """The program grasp parameters (configs/real_plush.json "grasp"; version names a refinement round).
+    PLUSH_GRASP=<json>: a proposal tried on the real arm instead (its "grasp", or the object itself), measured with
+    LABEL=<its version>."""
+    alt = os.environ.get("PLUSH_GRASP")
+    g = json.loads(Path(alt).read_text(encoding="utf-8")) if alt else config()["grasp"]
+    return {k: v for k, v in g.get("grasp", g).items() if not k.startswith("_")}
 
 
 def side_parts(plush, bgr, cam) -> dict:
@@ -390,9 +395,17 @@ def grasp_plan(plush, pan_xy, params=None) -> dict:
         if np.linalg.norm(lean) < 0.005:
             lean = np.array([math.cos(plush["yaw"]), math.sin(plush["yaw"])])
         lean = lean / np.linalg.norm(lean)
+        if lean_grip == "band" and plush.get("tram_yaw") is not None:
+            # p4 (12/03 real p3 0/3: the dog up, the toy tipped back about the tram's long axis): the centre -> top
+            # was 8-14 mm, too short for a direction, and the jaw closed along the toy. The green window band runs
+            # along the tram, so the jaws open along it, across the top like sitting; the lean (for lean_back_mm)
+            # is across the band, on the measured lean's side. A tram leaning head down (no real case) is worse
+            # with it (MuJoCo 42 vs 97 of 225): there the band lies along the lean.
+            band = np.array([-math.sin(plush["tram_yaw"]), math.cos(plush["tram_yaw"])])
+            lean = band if band @ lean >= 0 else -band
         ref = top_xy - lean * p.get("lean_back_mm", 0.0) / 1000
         r0 = math.atan2(ref[1] - pan_xy[1], ref[0] - pan_xy[0])
-        a = math.atan2(lean[1], lean[0]) + (math.pi / 2 if lean_grip == "across" else 0.0)
+        a = math.atan2(lean[1], lean[0]) + (0.0 if lean_grip == "along" else math.pi / 2)
         r = min((a, a + math.pi), key=lambda c: abs((c - r0 + math.pi) % (2 * math.pi) - math.pi))
         size, part_yaw = [2 * p.get("lean_half_mm", 30.0)] * 2, None
     if size and part_yaw is not None and p.get("open_across") == "short":

@@ -200,6 +200,24 @@ def test_a_leaning_tram_is_gripped_by_the_centre_to_top_direction_not_its_square
         assert plan["open_pct"] > 50.0 and math.isclose(plan["xyz"][2], 0.09 - 0.026)
 
 
+def test_a_toy_tipped_back_is_gripped_with_the_jaws_opening_along_its_window_band():
+    """12/03 real p3: tilted 0/3, the toy dog-up and tipped back about the tram's long axis; the centre -> top lean
+    was 8-14 mm and the jaw closed along the toy. p4 (lean_grip band): the opening along the green band (tram_yaw),
+    at the top; without the band, the p3 lean grasp."""
+    g = {k: v for k, v in rp.grasp_params().items() if k != "states"} | {
+        "radial_mm": 0.0, "tangential_mm": 0.0, "lean_grip": "band", "lean_half_mm": 25.0, "lean_back_mm": 0.0,
+        "below_top_mm": 26.0}
+    params = {"states": {"tilted": g}} | g
+    tilt = {"x": 0.25, "y": 0.10, "z_top": 0.085, "height_mm": 85.0, "yaw": 0.0, "top_yaw": 0.0, "state": "tilted",
+            "top_xy": [0.245, 0.105], "tram_yaw": math.radians(60.0)}
+    plan = rp.grasp_plan(tilt, (0.0, 0.0), params)
+    assert abs((math.degrees(plan["yaw"]) - 60.0 + 90) % 180 - 90) < 1e-6          # the opening along the band
+    assert np.allclose(plan["head"], [0.245, 0.105]) and math.isclose(plan["xyz"][2], 0.085 - 0.026)
+    p3 = params | {"lean_grip": "across", "states": {"tilted": g | {"lean_grip": "across"}}}
+    no_band = dict(tilt, tram_yaw=None)
+    assert math.isclose(rp.grasp_plan(no_band, (0.0, 0.0), params)["yaw"], rp.grasp_plan(no_band, (0.0, 0.0), p3)["yaw"])
+
+
 def test_the_top_outline_of_a_tram_standing_on_its_end_is_its_end_face_not_the_head_below():
     """Tilted (rigid model in MuJoCo, 12/01): the top 12 mm are the tram's end face; the head sticks out lower."""
     rng = np.random.default_rng(7)

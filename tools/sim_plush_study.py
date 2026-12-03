@@ -57,6 +57,14 @@ sys.path.insert(0, str(ROOT / "tools"))
 import numpy as np  # noqa: E402
 
 FAMILIES = (("sitting", 0.22), ("side", 0.30), ("tilted", 0.36), ("drop", 0.12))
+# tilt_up (12/01-12/03 real: every real tilted pose; head down does not stay put): the dog up, the toy tipped back
+# part way about the tram's long axis (the dog faces across the tram, +Y), face up, on the tram's back bottom edge;
+# the soft toy stays there, the rigid model with more rolling friction. Rendered it matches the 12/03 frames (face
+# and the window band seen from above, the grey underside towards the camera). Tipped along the tram instead (y) it
+# stands on the tram's end, and past ~60 deg falls flat (a clear lean the p3 grasp handles). Only with --family (the
+# cases of the earlier studies stay the same); the state is tilted below 70 deg (the real D455 reads 84-86 mm high);
+# `report --tilt 30 75` keeps the part-way tilts.
+TIP_RANGE = (30.0, 58.0)        # tilt_up start tip (deg) about the tram axis; --tip overrides
 R_RANGE = (0.17, 0.31)          # plush centre from the base (the real safe zone reaches 0.27-0.32 m)
 
 
@@ -78,12 +86,15 @@ def tray_inner(scene_cfg) -> dict:
             "half": np.array([lx / 2 - wall, ly / 2 - wall])}
 
 
-def sample_case(i: int, seed: int, tray: dict) -> dict:
+def sample_case(i: int, seed: int, tray: dict, family: str | None = None) -> dict:
     rng = np.random.default_rng([seed, i])
     names, w = zip(*FAMILIES)
-    family = str(rng.choice(names, p=np.array(w) / sum(w)))
+    family = family or str(rng.choice(names, p=np.array(w) / sum(w)))
     yaw = float(rng.uniform(0, 360))
-    if family == "sitting":
+    if family == "tilt_up":
+        # the dog faces +Y (across the tram): tipped back = about the tram's long axis X, face up
+        start = {"z": yaw, "x": float(rng.uniform(*TIP_RANGE)), "y": rng.uniform(-10, 10)}
+    elif family == "sitting":
         start = {"z": yaw, "x": rng.uniform(-8, 8), "y": rng.uniform(-8, 8)}
     elif family == "side":
         start = {"z": yaw, "x": float(rng.choice([-1, 1])) * (90 + rng.uniform(-20, 20)), "y": rng.uniform(-15, 15)}
@@ -98,8 +109,11 @@ def sample_case(i: int, seed: int, tray: dict) -> dict:
         xy = tray["c"] + np.array([c * u[0] - s * u[1], s * u[0] + c * u[1]])
         if R_RANGE[0] <= math.hypot(*xy) <= R_RANGE[1]:
             break
+    roll = float(rng.uniform(0.004, 0.015))
+    if family == "tilt_up":
+        roll = float(rng.uniform(0.010, 0.025))
     return {"id": i, "seed": seed, "family": family, "start": start, "spot": [round(float(x), 4) for x in xy],
-            "roll": float(rng.uniform(0.004, 0.015)), "friction": float(rng.uniform(0.7, 1.2)),
+            "roll": roll, "friction": float(rng.uniform(0.7, 1.2)),
             "mass_scale": float(rng.uniform(0.85, 1.15)),
             "sensor": {"sigma_px": float(rng.uniform(1.5, 3.0)), "noise_mm": float(rng.uniform(1.0, 2.5)),
                        "hole": float(rng.uniform(0.1, 0.4)), "gain": rng.uniform(0.9, 1.1, 3).tolist(),
@@ -160,8 +174,9 @@ def off_camera(cam, err: dict):
 # Parameter grids per (true) resting state. Each case runs p2 (configs/real_plush.json of 12/02) and K configurations
 # drawn from its state's grid, so every value is tried across many poses (a fractional factorial over the cases).
 GRIDS = {
-    "tilted": {"lean_grip": ["across", "along"], "lean_back_mm": [0.0, 10.0, 20.0, 30.0],
-               "below_top_mm": [10.0, 18.0, 26.0, 34.0], "open_margin_mm": [8.0, 16.0, 24.0]},
+    "tilted": {"lean_grip": ["across", "band", "band"], "lean_back_mm": [0.0, 10.0, 20.0],
+               "below_top_mm": [10.0, 18.0, 26.0], "open_margin_mm": [8.0, 16.0, 24.0, 32.0],
+               "lean_half_mm": [20.0, 25.0, 30.0], "tangential_mm": [-7.0, 0.0, 7.0], "radial_mm": [-8.0, 0.0, 8.0]},
     "side": {"part": ["tram", "dog", "near"], "side_z_tram": [40.0, 48.0, 56.0], "side_z_dog": [30.0, 36.0, 42.0],
              "open_margin_mm": [6.0, 14.0, 22.0], "radial_mm": [-8.0, -4.0, 0.0, 4.0]},
     "sitting": {"radial_mm": [-10.0, -5.0, 0.0, 5.0], "below_top_mm": [16.0, 23.0, 30.0],
@@ -240,6 +255,9 @@ def run_case(case: dict, params: dict | None = None, k: int = 8) -> dict:
     rig = CaseRig(case)
     p0, R0 = rig.plush_pose()
     truth = true_state(R0)
+    tilt = math.degrees(math.acos(min(1.0, abs(float(R0[2, 2])))))
+    if case["family"] == "tilt_up" and truth == "side" and tilt < 70:
+        truth = "tilted"     # part way to the back: the real D455 reads it tilted (84-86 mm high, 12/03)
     rng = np.random.default_rng([case["seed"], case["id"], 7])
     bgr, depth = rig.render()
     sen = case["sensor"]
@@ -256,13 +274,16 @@ def run_case(case: dict, params: dict | None = None, k: int = 8) -> dict:
     det = min(near, key=lambda p: math.hypot(p["x"] - p0[0], p["y"] - p0[1]))
     rec |= {"seen": det["state"], "height_mm": det["height_mm"], "size_mm": det["size_mm"],
             "top_size_mm": det["top_size_mm"], "yaw_deg": round(math.degrees(det["yaw"]), 1),
-            "top_yaw_deg": round(math.degrees(det["top_yaw"]), 1)}
+            "top_yaw_deg": round(math.degrees(det["top_yaw"]), 1),
+            "lean_mm": round(1000 * math.hypot(*(np.asarray(det.get("top_xy") or (det["x"], det["y"])) -
+                                                 (det["x"], det["y"]))), 1),
+            "tilt_deg": round(tilt, 1)}
     if truth not in GRIDS:
         return rec | {"trials": {}, "s": round(time.time() - t0, 1)}
     # The grasps are planned for the true state: the rigid model reads 6-10 mm taller than the soft toy, so a rolled
     # side pose crosses the 70 mm side / tilted line far more often than on the real D455 (12/01: 14 / 14 right).
     det = dict(det, state=truth)
-    if truth == "side" and "parts" not in det:
+    if truth in ("side", "tilted") and "parts" not in det:
         det["parts"], det["tram_yaw"] = rp.side_parts(det, bgr, cam), rp.tram_axis(det, bgr, cam)
     plans = candidates(det, tuple(rig.ctrl.pan[:2]), params, draw_configs(truth, rng, k))
     snap_d, snap_c = copy.deepcopy(rig.d), copy.deepcopy(rig.ctrl)
@@ -304,7 +325,10 @@ def cmd_run(a):
         data = json.loads(Path(a.params).read_text())
         params = data.get("grasp", data)
     tray = tray_inner(load(S.SCENE))
-    cases = [sample_case(i, a.seed, tray) for i in range(a.start, a.start + a.cases)]
+    if a.tip:
+        global TIP_RANGE
+        TIP_RANGE = tuple(a.tip)
+    cases = [sample_case(i, a.seed, tray, a.family) for i in range(a.start, a.start + a.cases)]
     if a.families:
         cases = [c for c in cases if c["family"] in a.families]
     a.out.mkdir(parents=True, exist_ok=True)
@@ -366,6 +390,8 @@ def cmd_report(a):
     rows = load_rows(a.out)
     broken = [r for r in rows if "error" in r and "trials" not in r]
     rows = [r for r in rows if "trials" in r]
+    if a.tilt:
+        rows = [r for r in rows if r.get("tilt_deg") is None or a.tilt[0] <= r["tilt_deg"] <= a.tilt[1]]
     print(f"{len(rows)} cases ({len(broken)} broken)")
     print("\nDetection (truth -> seen):")
     conf = {}
@@ -416,6 +442,8 @@ def main():
     r.add_argument("--seed", type=int, default=261203)
     r.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     r.add_argument("--families", nargs="+", help="only cases of these pose families (sitting side tilted drop)")
+    r.add_argument("--family", help="every case of this pose family (e.g. tilt_up, the 12/03 real tilted pose)")
+    r.add_argument("--tip", type=float, nargs=2, help="tilt_up start tip range in degrees (default 60 85)")
     r.add_argument("--k", type=int, default=8, help="grid configurations per case besides p2")
     r.add_argument("--params", help="a JSON with the grasp parameters (its 'grasp' or the object itself)")
     r.add_argument("--out", type=Path, required=True)
@@ -423,6 +451,7 @@ def main():
     rp_.add_argument("out", type=Path)
     rp_.add_argument("--min-n", type=int, default=12, help="configurations tried at least this often are ranked")
     rp_.add_argument("--json", help="write the summary here")
+    rp_.add_argument("--tilt", type=float, nargs=2, help="only cases whose settled tilt (deg) is in this range")
     rl = sub.add_parser("real")
     rl.add_argument("--frames", type=Path, default=Path("outputs/d455/plush-check-261201"))
     rl.add_argument("--pose", type=Path, default=Path("outputs/d455/pose_261201_b.json"))
