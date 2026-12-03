@@ -68,6 +68,16 @@ STANDBY_AFTER=2 tools/lab_day.sh task-server
 tools/lab_day.sh chat-web
 ```
 
+每次演練自動留下的紀錄：
+- 任務事件：`outputs/task/real-<日期-時間>.jsonl`，按「重新開始」後寫到 `-2`、`-3`…。
+- 每次夾取：`outputs/grasp_trials.jsonl`，包含看到的、怎麼夾和結果。
+- 每次看桌面的影像：`outputs/looks/`。
+
+另外要做的：
+- 每輪開始前先跑 `tools/lab_day.sh d455-moved`，確認相機沒被碰到。參考影像怎麼存，見 `rig-setup` skill 第 3 步。
+- 聊天頁要錄影的話，在另一個終端跑 `tools/lab_day.sh screen-rec <名稱>`，點聊天頁視窗開始錄，Ctrl-C 停止。影片存到 `outputs/screen_video/<日期>_<名稱>_<時間>.mp4`。只錄那個視窗的範圍，不錄整個桌面。
+- 手臂本身用手機另外錄：D455 和腕部相機都被 task-server、聊天頁占用。
+
 ## 模型服務
 
 | 位置 | 指令 | 備註 |

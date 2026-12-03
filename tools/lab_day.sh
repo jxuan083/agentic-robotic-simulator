@@ -39,6 +39,7 @@
 #                  the parameter set); grasp-map report plush | block draws outputs/grasp_map/<object>.png
 #     chat-web     chat page on the real arm (Q4=1: llama.cpp Q4_K_M on this PC; LLM_URL / LLM_MODEL: another service)
 #     d455-moved   has the D455 moved? ArUco marker pixels now vs REFERENCE (the set's rgb.png); not the depth, it drifts
+#     screen-rec   record one window (click it: the chat page) to outputs/screen_video/<date>_<name>_<time>.mp4; Ctrl-C saves
 #     d455-restore re-mounted D455: live height / tilt vs the target pose from the table plane, reference edges for
 #                  the in-plane position (--once: report only); then d455-capture / d455-fit
 #     d455-capture finals: D455 depth + follower readings for the camera pose. --auto (empty table, torque on):
@@ -298,6 +299,23 @@ print(list(a.__path__)[0] + ":" + list(b.__path__)[0])' 2>/dev/null); then
         "${STT_ARGS[@]}" "$@" ;;
   d455-moved)
     "$PY" tools/d455_moved.py --serial "$D455" --reference "$REFERENCE" "$@" ;;
+  screen-rec)
+    # Only the clicked window's area, never the whole desktop. Written as MKV while recording (a killed recorder
+    # still leaves a playable file), remuxed to MP4 after Ctrl-C. Put the window where it stays (full screen) first.
+    name="${1:-chat}"; disp="${DISPLAY:-:1}"; mkdir -p outputs/screen_video
+    out="outputs/screen_video/${DATE}_${name}_$(date +%H%M%S)"
+    say "click the window to record (chat page, already full screen); Ctrl-C stops and saves $out.mp4"
+    g="$(xwininfo -display "$disp")"
+    x=$(awk '/Absolute upper-left X/{print $NF}' <<<"$g"); y=$(awk '/Absolute upper-left Y/{print $NF}' <<<"$g")
+    w=$(awk '/^ *Width:/{print $NF}' <<<"$g"); h=$(awk '/^ *Height:/{print $NF}' <<<"$g")
+    echo "recording ${w}x${h} at $x,$y -> $out.mkv"
+    ffmpeg -loglevel error -y -f x11grab -draw_mouse 1 -framerate 30 -video_size "$((w/2*2))x$((h/2*2))" -i "$disp+$x,$y" \
+        -c:v libx264 -preset veryfast -crf 24 -pix_fmt yuv420p "$out.mkv" || true
+    if ffmpeg -loglevel error -y -i "$out.mkv" -c copy -movflags +faststart "$out.mp4"; then
+      rm -f "$out.mkv"; echo "saved $out.mp4 ($(du -h "$out.mp4" | cut -f1))"
+    else
+      echo "kept $out.mkv (remux failed)"
+    fi ;;
   d455-restore)
     # Target = the fitted pose (POSE=..., else 11/25); TARGET=outputs/d455/restore-target-*.json for a pose saved with t.
     "$CAMPY" tools/d455_restore.py --serial "$D455" --target "${TARGET:-${POSE:-outputs/d455/pose_261125.json}}" \

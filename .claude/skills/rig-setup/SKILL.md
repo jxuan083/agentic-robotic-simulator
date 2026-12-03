@@ -20,7 +20,7 @@ description: Set up or restore the real SO-101 rig after the D455, the trays, th
   - 新的一套用新的 `RIG_DATE`，輸出寫到新日期的資料夾，舊的保留。
   - 路線（`route`）跟手臂和停放支撐，相機或托盤動了不用重教；換手臂或停放位就要重教。路線用 `RIG_DATE` 指定日期，新的托盤框用 `export TRAYS=...` 指定，之後每一步都會讀。
 - **環境變數**：開新終端先 `unset LAB_DATE`，避免輸出被寫到別的日期。`POSE`、`CORR`、`TRAYS`、`D455_WB` 要 export，後面每一步都會讀。
-- **相機有沒有動**：看畫面，不要看深度。D455 的深度會隨時間、溫度漂移約 ±3%（12/01：相機完全沒動，桌面卻讀出 −17 mm、+21 mm；ArUco 標記像素差 0 px）。程式每張影像都用桌面把深度校正回來（`real_d455.table_scale`），所以漂移不影響辨識和夾取。要判斷相機有沒有被碰到，用 `d455-moved`：比對桌上 ArUco 標記在畫面上的像素位置和這一套的 `REFERENCE`，中位數差超過 2 px 才算移動，這時回第 1 步（12/01 整天最多差 1.6 px）。`d455-restore` 的高度差會被深度漂移影響，只用來調傾角；調高度前先讓 D455 串流 1–2 分鐘暖機。
+- **相機有沒有動**：看畫面，不要看深度。D455 的深度會隨時間、溫度漂移約 ±3%（12/01：相機完全沒動，桌面卻讀出 −17 mm、+21 mm；ArUco 標記像素差 0 px）。程式每張影像都用桌面把深度校正回來（`real_d455.table_scale`），所以漂移不影響辨識和夾取。要判斷相機有沒有被碰到，用 `d455-moved`：比對桌上 ArUco 標記在畫面上的像素位置和這一套的 `REFERENCE`，中位數差超過 2 px 才算移動，這時回第 1 步（12/01 整天最多差 1.6 px）。第 3 步存好參考影像後，每輪演練前、有人碰到桌子或支架、換線或重開電腦後、突然連續夾空時都跑一次（約 2 秒，手臂不用動）；結束碼 0 沒動、1 動了、2 看到的標記少於 2 張。只有一張標記偏掉，是那張標記被碰到，不是相機。`d455-restore` 的高度差會被深度漂移影響，只用來調傾角；調高度前先讓 D455 串流 1–2 分鐘暖機。
 
 ## 步驟
 
@@ -29,7 +29,7 @@ description: Set up or restore the real SO-101 rig after the D455, the trays, th
 | 0 | Agent 讀，操作者確認 | 換手臂或換電腦時：`check`、`joints`（停放位讀一次） | 設定檔的 follower id 就是這隻手臂的校正檔（`lab_day.sh` 會把它傳給決賽工具）；校正檔在 lerobot 版本讀的資料夾（0.4.4 是 `robots/so_follower/`）；停放位 wrist_roll 接近 0°（12/01 比賽手臂原本是 -91°）；路線的 `SUPPORT` 寫的是真正的支撐 |
 | 1 | 操作者 | `d455-restore`（盤子先拿開，手臂在停放位） | 高度差 3 mm 內，兩個傾角 ±0.5° 內。**只調高度和傾角**：手臂相對桌面的位置換了場地就不同，水平位置和轉向交給第 2 步（12/01 還原後還差 5°、4 cm，第 2 步自己找到） |
 | 2 | 操作者確認空桌、開扭力，手臂自己拍，Agent 看結果 | 先教好路線（`route`）。桌面淨空（方塊拿開）。`d455-capture --auto --dry-run` 看預覽 `plan-*/plan.png`，點都落在兩個盤子區域；再 `d455-capture --auto`：停放位拍一張，手臂沿路線到起姿，自己走約 14 個點，每個停住才拍，最後回停放位解扭力（約 1 分鐘）。然後 `d455-fit`（試 15 個起點，約 7 分鐘） | 姿勢大多拍到（少於 8 個不會拍）；殘差中位數 ≤ 9 mm（12/01 比賽手臂 8.2–8.6 mm）；看輸出的「camera moved」：相機重裝或換場地，移了幾度、幾公分是正常的。輸出的位姿用 `export POSE=...`。**殘差小不代表位姿對**，第 5 步的對準點才是驗收 |
-| 3 | 操作者擺盤子（空盤、手離開） | `locate`，拿它的 `rgb.png` 當 `REFERENCE`，`export TRAYS=outputs/<新日期>-trays/trays.json` 後跑 `trays`（框在盤緣外側，有 `POSE` 時印出尺寸）和 `zone-image` | `<新日期>-trays/annotated.png` 兩個框貼著盤緣外側，印出的尺寸接近登記尺寸（12/01 實驗室粉盤差 ≤ 6 mm，米盤差 10–19 mm，照樣夾得到）；`overlay-zone.png` 米盤 P1–P4 都在橘色弧線內（不在就把米盤往手臂挪，重拍） |
+| 3 | 操作者擺盤子（空盤、手離開） | ArUco 標記 40/41/42 先貼死在桌上（盤外、手臂碰不到、畫面看得到，整場不動）。`locate`，拿它的 `rgb.png` 當這一套的參考影像：`echo <locate 資料夾>/rgb.png > outputs/current-reference.txt`（`overlay`、`d455-moved` 都讀它；沒寫的話 `d455-moved` 會跟舊場地比，一定顯示 moved），馬上跑一次 `d455-moved`。再 `export TRAYS=outputs/<新日期>-trays/trays.json` 後跑 `trays`（框在盤緣外側，有 `POSE` 時印出尺寸）和 `zone-image` | `d455-moved` 顯示 still、看到 3 張標記；`<新日期>-trays/annotated.png` 兩個框貼著盤緣外側，印出的尺寸接近登記尺寸（12/01 實驗室粉盤差 ≤ 6 mm，米盤差 10–19 mm，照樣夾得到）；`overlay-zone.png` 米盤 P1–P4 都在橘色弧線內（不在就把米盤往手臂挪，重拍） |
 | 4 | 操作者擺方塊 | `RIG_DATE=<新日期> d455` | 每顆都認得、顏色對；離盤壁至少 1 cm（靠在斜壁上的方塊頂面傾斜，會被當雜訊）；尺量一顆，差 ≤ 5 mm。顏色錯（例如黃色被認成 light_green）就固定白平衡：`export D455_WB=5400` 再看一次（12/01 木紋桌面） |
 | 5 | 操作者用鍵盤對準，Agent 擬合 | 先 `d455-moved` 確認相機沒被碰到。`RIG_DATE=<路線日期> reach`（`TRAYS` 已 export）：選方塊 → `g` → 用 `w/s a/d` 微調到夾爪正對方塊中心 → `l` 再用 `r/f` 校高度 → `k`。**先 4 顆**：兩個盤子各一近一遠。`q` 回停放位。然後 `corr-fit` | 「left with the new CORR」多數 ≤ 8 mm。改成 `export CORR=...`。沒過、或兩個盤子結果差很多，再補 2–4 顆。記下總共用了幾顆 |
 | 6 | 操作者開 task-server，Agent 跑演練 | 先 `d455-moved` 確認相機沒被碰到。`RIG_DATE=<路線日期> LABEL=<版本> task-server`，再 `uv run tools/finals_drill.py --rounds 3` | 夾取 ≥ 9 成；夾空沒有集中在同一方向。集中的話回第 5 步，在那一區多對幾顆 |
