@@ -575,6 +575,23 @@ def start(a, cfg: dict, app_ref: dict, stop: threading.Event):
     except LLMError as e:
         boot.put("fatal", text=f"模型服務沒有回應：{e}\n先啟動模型服務（tools/lab.py 會自動啟動）")
         return
+    from agentic_sim.server.client import SimClient
+    waited = False
+    while True:     # 12/04: started before the task-server was up (its y), the page stopped at Connection refused
+        try:
+            probe = SimClient.for_backend(a.backend, name="chat-web-probe", timeout=10.0)
+            probe.connect()
+            probe.close()
+            break
+        except ConnectionRefusedError:
+            if not waited:
+                boot.put("status", text="等待模擬器／task-server 啟動（實機：在 task-server 按 y）…")
+                waited = True
+            if stop.wait(2.0):
+                return
+        except LINK_ERRORS as e:
+            boot.put("fatal", text=f"連不上模擬器（{a.backend}）：{e}")
+            return
     try:
         if a.load:
             colors = a.block_colors.split(",") if a.block_colors else None
@@ -621,6 +638,11 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     os.chdir(ROOT)
     cfg = load(a.config)
+    if a.backend == "real":
+        # 12/04: the real executor is always no_return (a held block is delivered or held until taken off), so the
+        # model must know the hold / removed answers; free questions about the trays answered too (the finals
+        # semantic table, tools/chat_eval.py --finals)
+        cfg.update(no_return=True, free_chat=True)
     if a.base_url:
         cfg["llm"]["base_url"] = a.base_url
     if a.model:

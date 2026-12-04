@@ -53,7 +53,21 @@ RETRY_NEAR_M = 0.03     # closed 15-25 mm short, in front of the block); "here":
 SEEN_KEYS = ("state", "height_mm", "size_mm", "top_size_mm", "top_xy", "yaw", "top_yaw", "head", "parts", "tram_yaw")
 PLUSH_UNSURE_PCT = 4.0  # plush: a gripper reading under held_pct + this is checked on the D455 at the lift (12/02: held
                         # at 9.9 % in the dog's neck, released as a miss; an empty close reads 8.6-8.7 %)
+PLUSH_EMPTY_PCT = 1.2   # plush: a reading under close_pct + this closed on nothing (empty 8.3-8.7 %, a held toy 9.8+)
 
+
+TRAY_MOVED_MM = 15     # a tray corner this far from TRAYS at the start: the task asks before it begins
+
+
+def over_reason(info: dict) -> str:
+    """Why a look is not clear, said so the operator knows what to move: which tray, where, how high."""
+    w = info.get("over_where") or {}
+    tray = {"pink": "粉盤", "beige": "米盤"}.get(w.get("tray"), "托盤")
+    if not w:
+        return "托盤上方有手或手臂"
+    x, y = (round(v * 1000) for v in w["xy"])
+    return (f"托盤上方有手或手臂（{tray}上方約 ({x}, {y}) mm、高 {w['height_mm']} mm；"
+            f"若是倒下或放歪的玩偶，扶正或移到盤中間）")
 
 class ServerTerminal:
     """The operator console plus the chat page's pause: key() reports a pause request as Esc once; a menu shown
@@ -183,6 +197,20 @@ class RealArm:
         follow(self.driver, self.route.reverse(), ("起姿", "停放位"))
         self.where = "park"
 
+    def tray_shift_mm(self) -> dict:
+        """The trays now against TRAYS (the corners the task places by): mm per tray (12/04: a tray moved since the
+        reference puts P1-P4 / P0 on its rim). Raises when the trays are not found (a hand, blocks on the rim)."""
+        from agentic_sim.real_d455 import open_aligned
+        from agentic_sim.real_locate import quad_shift_mm, reference_quads
+        read, _, stop = open_aligned(self.args.serial)
+        try:
+            for _ in range(10):
+                bgr, _ = read()
+        finally:
+            stop()
+        outer = json.loads(Path(self.args.trays).read_text()).get("method") == "outer rim"
+        return quad_shift_mm(self.cam, self.quads, reference_quads(bgr, outer=outer))
+
     def scan(self):
         from auto_collect import snapshot
         from agentic_sim.real_d455 import open_aligned
@@ -211,7 +239,7 @@ class RealArm:
         if abs(k - 1.0) > 0.03:   # the drift is corrected against the table; a large one is worth a look
             print(f"（D455 深度漂移 {(k - 1) * 100:+.1f}%，已依桌面校正；相機有沒有移動看 d455-restore 的標記比對）", flush=True)
         self.last_look = self._save_look(bgr, depth, arm, blocks, occluded)
-        return blocks, not occluded, "托盤上方有手或手臂" if occluded else ""
+        return blocks, not occluded, over_reason(info) if occluded else ""
 
     def _save_look(self, bgr, depth, arm, blocks, occluded) -> str:
         """Every look kept, so a failed grasp can be replayed offline (the grasp-refine skill): outputs/looks/<run>/
@@ -309,8 +337,10 @@ class RealArm:
         self.where = "lift"
         self.plush_grasp_z = plan["xyz"][2]
         ok = not err and held is not None and held >= plan["held_pct"]
-        if not err and held is not None and held < plan["held_pct"] + PLUSH_UNSURE_PCT:
-            # a squeezed soft toy reads 9.9-11 %, an empty close 8.6-8.7 % (12/02): the D455 decides
+        # a squeezed soft toy reads 9.8-11 %: the D455 decides. Closed on nothing (under close_pct + PLUSH_EMPTY_PCT)
+        # is a miss whatever the D455 sees (12/04: three empty closes at 8.3 % counted held, the arm hid the toy).
+        empty = held is not None and held < plan["close_pct"] + PLUSH_EMPTY_PCT
+        if not err and held is not None and not empty and held < plan["held_pct"] + PLUSH_UNSURE_PCT:
             phase and phase("check")
             still = self._plush_on_table(det)
             if still is not None:
@@ -644,6 +674,19 @@ def main(argv=None) -> int:
         with real_devices(args.config, "right", leader=False) as (_, follower, refs, hz):
             arm = RealArm(args, follower, refs, hz, term)
             try:
+                try:
+                    shift = arm.tray_shift_mm()
+                    moved = {t: d for t, d in shift.items() if d > TRAY_MOVED_MM}
+                    if moved:
+                        names = "、".join(f"{ {'pink': '粉盤', 'beige': '米盤'}.get(t, t)} {d} mm" for t, d in moved.items())
+                        term.say(f"⚠ 托盤跟 TRAYS 記錄的位置不一樣：{names}。放置點會放歪。"
+                                 f"推回原位（tools/lab_day.sh overlay），或重拍 reference + trays 後 rig-save。")
+                        if term.choose("c 照樣開始／n 離開", {"c": "照樣開始", "n": "離開"}) != "c":
+                            return 0
+                    else:
+                        term.say(f"托盤位置檢查：{shift} mm，跟 TRAYS 一致")
+                except Exception as error:  # noqa: BLE001 - a check only: the task can still start
+                    term.say(f"托盤位置檢查略過（{error}）")
                 session = RealSession(arm, log=term.say, event_log=args.events, standby_after=args.standby_after)
                 serve(session, RealHandler(session), port, log=term.say, term=term)
             finally:

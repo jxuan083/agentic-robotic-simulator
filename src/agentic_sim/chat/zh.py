@@ -105,6 +105,13 @@ class Words:
             return self.question(e)
         if k == "observation_unclear":
             return f"看不清來源盤（{e.get('reason') or '視野受遮擋或身分不明'}），先繼續觀測，不提問。"
+        if k == "delivered_removed":     # 12/04: taken from the beige tray: the order shows it at once
+            return (f"米盤的{self.item(e['color'])}不見了（被拿走），已從送達數扣掉，"
+                    f"{'手臂會再補送。' if e.get('need') else '需求不受影響。'}")
+        if k == "late_verified":
+            return f"再看一次確認了：{self.item(e['color'])}有在米盤，算送達。"
+        if k == "not_delivered":
+            return f"{self.item(e['color'])}沒有送到（還在備料區），會再夾一次。"
         if k == "block_removed":
             return f"好，{self.item(e['color'])}已取下，手臂放開夾爪繼續。"
         if k == "question_dropped":
@@ -155,7 +162,10 @@ class Words:
     def progress(self, e: dict) -> str | None:
         """skill_start -> one line about the motion that starts now (fixed templates; None = not shown)."""
         if e.get("kind") == "pick_target":
-            return f"找到{REF_ZH.get(e.get('ref'), '')}那顆{self.item(e['color'])}，準備夾取…"
+            where = REF_ZH.get(e.get("ref"), "")
+            if e.get("instead_of") is not None:
+                return f"{where}那顆{self.item(e['color'])}在手臂範圍外，改夾範圍內{where}那顆，準備夾取…"
+            return f"找到{where}那顆{self.item(e['color'])}，準備夾取…"
         if e.get("kind") != "skill_start":
             return None
         sk, why, c = e.get("skill"), e.get("purpose"), e.get("color")
@@ -170,6 +180,8 @@ class Words:
             return {"return": f"把{zc}放回原位…", "place_at": f"把{zc}放到指定位置…",
                     "deliver_extra": f"照你的意思，把{zc}送進放置盤…"}.get(why, f"把{zc}放進放置盤…")
         if sk == "observe":
+            if why == "watch":           # the idle look every few seconds after the order is done: not shown
+                return None
             return "正在觀察備料盤，確認還有哪些積木…"
         if sk == "hold":
             return f"先拿著{zc}，等你決定…"

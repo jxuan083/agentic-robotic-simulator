@@ -28,6 +28,11 @@ from agentic_sim.real_task.skills import SKILLS
 from agentic_sim.real_task.tracker import EDGE_M, PLUSH
 
 AWAY = np.array([9.0, 9.0, 0.0])   # obs position of a block that is in no tray (taken away / not seen)
+BACK_M = 0.025      # an unverified place's block seen this close to where it was taken: it never left (slipped back)
+LATE_M = 0.035      # ... seen this close to its slot in the beige tray by a later look: it did land
+WATCH_S = 3.0       # order done, arm at park: a quiet look this often, so blocks taken from the trays show in the order
+GONE_LOOKS = 2      # a delivered block missing from the beige tray in this many clear park looks in a row: taken away
+PLUSH_HIDES_M = 0.08    # a delivered block this close to the plush in the beige tray may be hidden by it (not "gone")
 
 
 class CtrlStub:
@@ -74,6 +79,17 @@ class RealTaskExecutor(TaskExecutor):
         self.retryable: set = set()     # blocks skipped after missed grasps: they still lie in the tray
         self.park_pending = False       # a shortage question is open and the empty arm is not at park
         self.placed: list = []          # slot targets this task has placed into (occupied for the whole task)
+        # places that ended not verified, settled by the next clear look (_settle_unverified): 12/04 a yellow slipped
+        # back to where it was taken, its slot stayed taken, and with P1-P4 full the arm held the next yellow until
+        # someone took it off; the plush went over the rim / landed off P0 and was ordered again
+        self.unverified: list = []
+        self.pick_xy: dict = {}         # block -> where its last pick aimed
+        # 12/04: blocks taken from the trays on the sly must show in the order: a delivered block missing from the
+        # beige tray in GONE_LOOKS clear looks from park is taken off the delivered count (and delivered again);
+        # with the order done the arm keeps looking every WATCH_S from park (quiet: no progress line, no task_done)
+        self.slot_of: dict = {}         # delivered block -> the slot it was placed into
+        self.missing_looks: dict = {}   # delivered block -> clear park looks in a row without it
+        self.next_watch = None
         self.waiting_operator = False
         self.hooks.append(self._standby_hook)
 
@@ -151,6 +167,8 @@ class RealTaskExecutor(TaskExecutor):
         """The chat's 看桌面 while a task is open and the arm idle at park: one D455 look (the Observe skill), so the
         ledger's view of both trays and the chat's map follow what the operator moved."""
         if self.skill is not None:
+            if self.skill.name == "observe":       # a look is on (the idle watch every WATCH_S): that one counts
+                return
             raise RuntimeError("手臂正在動作，等它做完再看")
         if self.waiting_operator:
             raise RuntimeError("手臂待命中：處理完說「好了，繼續」，手臂就會重看")
@@ -175,10 +193,100 @@ class RealTaskExecutor(TaskExecutor):
     def _start(self, cls, **params):
         if cls.name == "place" and params.get("tray") == "placement" and params.get("xy") is not None:
             self.placed.append([float(v) for v in params["xy"]])
+            self.slot_of[params["block"]] = [float(v) for v in params["xy"]]
         if cls.name == "pick" and "block" in params:     # shown in the chat's progress line
-            plush = self.tracker.colors[params["block"]] == PLUSH
+            b = params["block"]
+            plush = self.tracker.colors[b] == PLUSH
             params["method"] = getattr(self.arm, "plush_method", "program") if plush else "program"
+            xy = (params.get("target") or {}).get("xy")
+            self.pick_xy[b] = [float(v) for v in (xy if xy is not None else self.tracker.pos[b][:2])]
         return super()._start(SKILLS.get(cls.name, cls), **params)
+
+    def _skill_done(self, sk):
+        super()._skill_done(sk)
+        r = sk.result
+        if sk.name == "place" and sk.params.get("tray") == "placement" and r.status == "uncertain":
+            b = sk.params["block"]
+            self.unverified.append({"block": b, "color": self.color(b), "slot": [float(v) for v in sk.params["xy"]],
+                                    "pick_xy": self.pick_xy.get(b)})
+
+    def observe(self, reason: str, camera: dict | None = None) -> dict:
+        clear = camera is not None and bool(camera.get("clear"))
+        if clear and self.unverified:
+            self._settle_unverified()
+        if reason == "watch" and not clear:
+            self._last_clear = False        # an idle look with a hand in the trays: no "看不清" line in the chat
+        o = super().observe(reason, camera)
+        if clear and self.arm.at_park():    # from the start pose the raised arm can hide the near slots
+            self._check_delivered_present()
+        return o
+
+    def _check_delivered_present(self):
+        tr, led = self.tracker, self.ledger
+        plush_xy = [tr.pos[b] for b in range(len(tr)) if tr.colors[b] == PLUSH and tr.tray[b] == "placement"]
+        for b, c in list(self.delivered_blocks.items()):
+            hidden = c != PLUSH and any(np.hypot(tr.pos[b][0] - p[0], tr.pos[b][1] - p[1]) < PLUSH_HIDES_M
+                                        for p in plush_xy)
+            if tr.tray[b] == "placement" or hidden:
+                self.missing_looks.pop(b, None)
+                continue
+            self.missing_looks[b] = self.missing_looks.get(b, 0) + 1
+            if self.missing_looks[b] < GONE_LOOKS:
+                continue
+            del self.delivered_blocks[b]
+            self.missing_looks.pop(b, None)
+            slot = self.slot_of.pop(b, None)
+            if slot is not None:
+                self.placed = [p for p in self.placed if np.hypot(p[0] - slot[0], p[1] - slot[1]) >= 0.02]
+            self._write(led.verified(c, -1, self.t, b))
+            self._asked_shortage = None     # none left to send again: the shortage question may come again
+            self.emit("delivered_removed", block=b, color=c, need=led.need(c))
+
+    def _plan(self):
+        if (self.state == "done" and self.holding is None and not self.waiting_operator and self.arm.at_park()
+                and self.ledger.revision > 0 and not self.ledger.needed()):
+            if self.next_watch is None:
+                self.next_watch = self.t + WATCH_S
+            if self.t + 1e-9 >= self.next_watch:
+                from agentic_sim.task.camera import Observe
+                self.next_watch = None
+                self._start(Observe, purpose="watch", needed=[])
+                self.state = "done"         # a quiet look: the order stays done unless the look changes it
+                return
+        else:
+            self.next_watch = None
+        return super()._plan()
+
+    def _settle_unverified(self):
+        """Each place that ended not verified, by this (clear) look: the block in the beige tray at its slot (the plush:
+        anywhere in the beige tray) -> delivered after all; the block back in the storage tray where it was taken (the
+        plush: anywhere in storage) -> it never arrived, its slot is free again. Otherwise it stays open."""
+        tr, keep = self.tracker, []
+        dist = lambda a, b: float(np.hypot(a[0] - b[0], a[1] - b[1]))      # noqa: E731
+        for u in self.unverified:
+            c, slot, plush = u["color"], u["slot"], u["color"] == PLUSH
+            ours = [b for b in range(len(tr)) if tr.colors[b] == c and b not in self.delivered_blocks
+                    and b != self.holding]
+            landed = [b for b in ours if tr.tray[b] == "placement" and (plush or dist(tr.pos[b], slot) < LATE_M)]
+            if landed:
+                b = landed[0]
+                self.delivered_blocks[b] = c
+                self.delivery_seq.append(c)
+                self._write(self.ledger.clear_uncertain(c, self.t, b, "seen_in_placement"))
+                self._write(self.ledger.verified(c, +1, self.t, b))
+                self.emit("late_verified", block=b, color=c, xy=[round(float(v), 4) for v in tr.pos[b][:2]])
+                self._report_over()
+                continue
+            back = [b for b in ours if tr.tray[b] == "storage"
+                    and (plush or (u["pick_xy"] is not None and dist(tr.pos[b], u["pick_xy"]) < BACK_M))]
+            if back:
+                self.placed = [p for p in self.placed if dist(p, slot) >= 0.02]
+                self._write(self.ledger.clear_uncertain(c, self.t, u["block"], "seen_back_in_storage"))
+                self.emit("not_delivered", block=u["block"], color=c, seen=back[0],
+                          xy=[round(float(v), 4) for v in tr.pos[back[0]][:2]])
+                continue
+            keep.append(u)
+        self.unverified = keep
 
     def free_slot(self, b: int):
         if self.tracker.colors[b] == PLUSH:

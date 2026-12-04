@@ -406,8 +406,17 @@ def detect(bgr, depth_m, cam: Camera, quads=None, ignore=None):
     if ignore is not None:
         high &= ~ignore
     over = int(np.count_nonzero(high))  # a hand / arm above the trays
+    where = None
+    if over > OVER_PX:   # 12/04 (Thor: a plush fallen on the beige tray's near corner read as a hand, the arm waited
+        # with no hint): where the high pixels are, so the operator knows what to move
+        vv, uu = np.nonzero(high)
+        u, v = float(np.median(uu)), float(np.median(vv))
+        xy = cam.on_plane(np.array([[u, v]]), 0.0)[0][:2]
+        tray = max(regions, key=lambda t: int(np.count_nonzero(high & regions[t])), default=None)
+        where = {"tray": tray, "xy": [round(float(xy[0]), 3), round(float(xy[1]), 3)],
+                 "height_mm": round(float(np.nanpercentile(rel[high], 90)) * 1000), "pixel": [round(u), round(v)]}
     return blocks, rejected, {"table_z_mm": round(table_z * 1000, 1), "depth_scale": round(scale, 4), "over_trays_px": over,
-                              "occluded": over > OVER_PX}
+                              "occluded": over > OVER_PX, "over_where": where}
 
 
 def corners(block):

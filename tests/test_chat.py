@@ -72,6 +72,11 @@ def test_plan_answers_are_bound_to_the_open_question():
     assert plan(I("answer", question_id=3, choice="place_at"), st, W, 8).kind == "say"     # no xy: ask
     a = plan(I("answer", question_id=3, choice="place_at", xy=[0.3, 0.05]), st, W, 8)
     assert a.args["xy"] == [0.3, 0.05]
+    # 12/04 Q4: the coordinates as {"place_at": {"x", "y"}}, or only in the sentence
+    a = plan(I("answer", question_id=3, choice="place_at", place_at={"x": 0.3, "y": 0.05}), st, W, 8)
+    assert a.args["xy"] == [0.3, 0.05]
+    a = plan(I("answer", question_id=3, choice="place_at"), st, W, 8, "放到 0.30, 0.05 的位置")
+    assert a.args["xy"] == [0.3, 0.05]
     q2 = {"id": 4, "kind": "shortage", "options": ["substitute", "reduce", "wait"], "missing": {"blue": 1}}
     st2 = dict(ST, question=q2)
     assert plan(I("answer", question_id=4, choice="substitute", substitute_color="yellow"), st2, W, 8).args == \
@@ -740,14 +745,18 @@ def test_plan_pick_answers_from_the_block_list():
     a = P("leftmost")
     assert a.kind == "send" and a.args == {"counts": {"red": 1}, "mode": "add", "pick": {"color": "red", "ref": "leftmost"}}
     assert a.text == "好的，夾最左邊那顆紅色。"
-    a = P("bottom_right")                                      # block 3: out of reach, others are not
-    assert a.kind == "say" and a.reply == "ask" and "夾不到" in a.text and "另外有 3 顆紅色" in a.text
+    a = P("bottom_right")                                      # block 3: out of reach, others are not -> sent
+    assert a.kind == "send" and a.args["pick"] == {"color": "red", "ref": "bottom_right"}
+    assert a.text == "好的。右下角那顆紅色在手臂範圍外，改夾手臂範圍內右下角那顆紅色。"
+    far = dict(reds4, storage_blocks=[dict(b, reachable=False) for b in reds4["storage_blocks"]])
+    assert P("bottom_right").kind == "send" and plan(I("order_pick", [("red", 1)], pick_ref="bottom_right"), far, W, 8).reply == "reject"
     assert P("top_left", "purple").reply == "reject"           # not in the scene
     assert P("top_left", "yellow").text == "備料盤裡已經沒有黃色積木了。"
     assert P(None).reply == "ask"                              # position words outside the list
     tie = dict(reds4, pan_xy=[0.0, 0.0], storage_blocks=[{"block": 0, "color": "red", "xy": [0.2, 0.1], "reachable": True},
                                       {"block": 1, "color": "red", "xy": [0.2, -0.1], "reachable": True}])
-    assert plan(I("order_pick", [("red", 1)], pick_ref="farthest"), tie, W, 8).reply == "ask"
+    a = plan(I("order_pick", [("red", 1)], pick_ref="farthest"), tie, W, 8)   # 12/04: a near-tie is sent, not asked
+    assert a.kind == "send" and a.text == "好的，夾最遠那顆紅色。"
     # no task yet: no block list, sent; the executor checks when it picks
     assert plan(I("order_pick", [("red", 1)], pick_ref="top_left"), EMPTY_ST, W, 8).kind == "send"
 
@@ -842,6 +851,64 @@ def test_finals_chat_after_a_done_order_standby_and_free_questions():
     assert "請直接下單" in plan(I("chat", reply="好的，我來幫你夾紅色。"), DONE, W, 8).text
     assert "chat" not in schema(list(CFG["colors"]), 8)["properties"]["intent"]["enum"]
     assert "chat" in schema(list(CFG["colors"]), 8, free_chat=True)["properties"]["intent"]["enum"]
+
+
+def test_after_a_done_order_on_the_real_arm_a_new_sentence_is_a_new_order_not_a_replacement():
+    """12/04 practice field: configs/chat.yaml no_return off, the real executor on; 「purple one」「one dog」 after a
+    done order replaced it and every delivered colour became "over". The executor's no_return now keeps them."""
+    real = dict(DONE, no_return=True)
+    a = plan(I("order_total", [("red", 1)]), real, W, 8, "red one")
+    assert a.args == {"counts": {"red": 1}, "mode": "add"} and a.text.startswith("好的，再送 紅色 1")
+    a = plan(I("order_total", [("plush", 1)]), real, W, 8, "one dog")
+    assert a.args == {"counts": {"plush": 1}, "mode": "add"}
+    assert plan(I("order_total", [("red", 1)]), real, W, 8, "全部改成一顆紅色").args["mode"] == "total"
+    assert plan(I("order_total", [("red", 1)]), DONE, W, 8, "red one").args["mode"] == "total"   # the simulator
+
+
+def test_the_plush_is_one_toy_an_order_never_wants_two():
+    """12/04 chat: the plush's delivery was not verified, 「one dog」 again was read as one more and the order wanted two
+    plushes. There is one toy: the order keeps one and the reply says why."""
+    pending = dict(ST, no_return=True, colors_in_scene=["plush", "red"],
+                   ledger={"revision": 1, "target": {"plush": 1, "purple": 1}, "delivered": {"purple": 1},
+                           "need": {"plush": 1}, "over": {}, "uncertain": {"plush": 1}})
+    a = plan(I("order_add", [("plush", 1)]), pending, W, 8, "one dog")
+    assert a.kind == "say" and a.reply == "info" and "只有一隻" in a.text and "繼續送" in a.text
+    a = plan(I("order_add", [("plush", 1), ("red", 1)]), pending, W, 8, "one dog and one red")
+    assert a.args == {"counts": {"red": 1}, "mode": "add"} and "只有一隻" in a.text
+    done = dict(DONE, no_return=True, ledger={"revision": 2, "target": {"plush": 1}, "delivered": {"plush": 1},
+                                              "need": {}, "over": {}})
+    a = plan(I("order_total", [("plush", 1)]), done, W, 8, "one dog")
+    assert a.kind == "say" and "已經送到米盤" in a.text
+    assert plan(I("order_total", [("plush", 2)]), ST, W, 8, "兩隻狗狗").args["counts"] == {"plush": 1}
+
+
+def test_guards_for_the_q4_misses_of_the_12_04_finals_test():
+    """Both runs: a retrieval from the beige tray became a pick from the pink one; an off-task request got a polite
+    answer instead of a refusal."""
+    real = dict(DONE, no_return=True)
+    a = plan(I("order_pick", [("blue", 1)], pick_ref="top_left"), real, W, 8, "把米盤上的藍色拿回來")
+    assert a.kind == "say" and a.reply == "reject" and "不會再拿回來" in a.text
+    assert plan(I("order_total", [("blue", 1)]), real, W, 8, "take the blue back from the beige tray").reply == "reject"
+    assert plan(I("order_total", [("blue", 1)]), real, W, 8, "再拿一顆藍色").kind == "send"    # not a retrieval
+    a = plan(I("chat", reply="我是積木分揀機械臂的任務助理。"), DONE, W, 8, "幫我泡一杯咖啡")
+    assert a.reply == "reject" and "做不到" in a.text
+    assert plan(I("chat", reply="我是任務助理。"), DONE, W, 8, "你是誰").reply == "info"
+
+
+def test_an_order_spelled_out_clause_by_clause_keeps_the_counts_as_said():
+    """12/04 finals combinations, Q4: the plush dropped from a five-part order, and 「黃色先放」 counted as one more."""
+    a = plan(I("order_total", [("dark_green", 3), ("purple", 1), ("yellow", 1), ("blue", 2)]), ST, W, 8,
+             "一隻柴犬，三個深綠，一個紫色，一個黃色，兩個藍色，深綠色先放")
+    assert a.args["counts"] == {"dark_green": 3, "plush": 1, "purple": 1, "yellow": 1, "blue": 2}
+    assert next(iter(a.args["counts"])) == "dark_green"          # placed first as said
+    a = plan(I("order_total", [("yellow", 3), ("light_green", 1), ("blue", 2), ("dark_green", 3)]), ST, W, 8,
+             "我要一個淺綠、兩個藍色、三個深綠、兩個黃色，黃色先放")
+    assert a.args["counts"] == {"yellow": 2, "light_green": 1, "blue": 2, "dark_green": 3}
+    # not plain: left to the model and the other guards
+    assert plan(I("order_total", [("blue", 2), ("red", 1)]), ST, W, 8, "two blue one red, red first").args["counts"] \
+        == {"red": 1, "blue": 2}
+    assert plan(I("order_add", [("red", 1)]), ST, W, 8, "再加一顆紅色").args == {"counts": {"red": 1}, "mode": "add"}
+    assert plan(I("order_total", [("red", 10)]), ST, W, 8, "我要十顆紅色").reply == "reject"
 
 
 def test_guards_for_the_phrasings_the_q4_model_got_wrong_every_time():
@@ -1164,3 +1231,9 @@ def test_a_position_pick_with_another_colour_and_the_users_position_word():
     assert b.kind == "send" and b.args["pick"] == {"color": "red", "ref": "leftmost"} and b.args["counts"] == {"red": 1}
     assert b.then == [("task_order", {"counts": {"yellow": 1}, "mode": "add", "pick": {"color": "yellow", "ref": "rightmost"}})]
     assert said_where("farthest", "最上面那顆藍色") == "最上面" and said_where("farthest", "最遠的藍色") == "最遠"
+
+
+def test_pick_target_instead_report():
+    e = {"kind": "pick_target", "color": "blue", "ref": "leftmost", "instead_of": 3}
+    assert W.progress(e) == "最左邊那顆藍色積木在手臂範圍外，改夾範圍內最左邊那顆，準備夾取…"
+    assert W.progress({"kind": "pick_target", "color": "blue", "ref": "leftmost"}) == "找到最左邊那顆藍色積木，準備夾取…"

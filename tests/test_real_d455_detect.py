@@ -62,3 +62,24 @@ def test_a_drifting_depth_is_scaled_back_onto_the_table():
         assert abs(blocks[0]["height_mm"] - 29.5) < 1.5 and np.hypot(blocks[0]["x"] - 0.25, blocks[0]["y"]) < 0.003
         expect = (rd.MOUNT_TABLE_Z - CAM.t[2]) / (0.0 - CAM.t[2])      # the frame's table is at 0, the mount's at -1.6 mm
         assert abs(info["depth_scale"] * drift - expect) < 0.001
+
+
+def test_something_tall_over_a_tray_says_where_it_is():
+    """12/04 (Thor): a plush fallen on a tray corner read as a hand over the trays and the arm waited with no hint; the
+    look now says which tray, where and how high."""
+    hand = (0.28, 0.03, "orange", lambda d: np.full_like(d, 90.0), 30.0)
+    bgr, depth = frame([hand])
+    _, _, info = rd.detect(bgr, depth, CAM, QUADS)
+    w = info["over_where"]
+    assert info["occluded"] and w["tray"] == "pink" and abs(w["height_mm"] - 90) < 5
+    assert np.hypot(w["xy"][0] - 0.28, w["xy"][1] - 0.03) < 0.01
+    assert rd.detect(*frame([]), CAM, QUADS)[2]["over_where"] is None
+
+
+def test_a_moved_tray_is_told_from_one_corner_found_off():
+    from agentic_sim.real_locate import quad_shift_mm
+    saved = {"pink": QUADS["pink"]}
+    one_off = {"pink": [[420, 350], *QUADS["pink"][1:]]}            # one corner 20 px off
+    moved = {"pink": [[u + 20, v] for u, v in QUADS["pink"]]}       # the tray pushed ~29 mm
+    assert quad_shift_mm(CAM, saved, one_off)["pink"] < 5
+    assert quad_shift_mm(CAM, saved, moved)["pink"] > 20

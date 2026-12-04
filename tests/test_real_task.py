@@ -355,7 +355,161 @@ def test_a_block_missed_twice_is_named_in_the_question_and_tried_again_after_wai
     assert run_until(s, lambda: s.task.ex.question is not None)
     q = s.task.ex.question
     assert q["kind"] == "shortage" and q["missed"] == {"red": 1}
+    assert "none left" not in q["text"] and "missed twice: 1 red" in q["text"]     # 12/04: it said "none left"
     assert "夾了兩次沒夾到，還在粉盤上" in Words(load("configs/chat.yaml")["colors"]).question(q)
     h.cmd_task_answer(id=q["id"], choice="wait")          # straightened: the same block is tried again
     assert run_until(s, lambda: s.task.ex.state == "done")
     assert s.task.ex.ledger.delivered == {"red": 1}
+
+
+def _place_once_elsewhere(arm, color, where):
+    """The first place of `color` does not land in its slot: the block ends at where(held) (a slip, a fall)."""
+    place, done = arm.place, []
+
+    def place_(xy, phase=None):
+        if arm.held is not None and arm.held["color"] == color and not done:
+            done.append(xy)
+            arm._move("slot", phase, "transport")
+            with arm._lock:
+                arm.blocks.append(dict(arm.held, **dict(zip("xy", where(arm.held)))))
+            arm.held, arm.gripper = None, "open"
+            arm._move("start", phase, "retreat")
+            return None
+        return place(xy, phase)
+    arm.place = place_
+    return done
+
+
+def test_a_block_that_slipped_back_frees_its_slot_and_is_delivered_again():
+    """12/04 drill: the yellow slipped out at the lift and lay where it was taken; its place was not verified, its slot
+    stayed taken, and with P1-P4 full the arm held the next yellow until someone took it off the gripper."""
+    arm = FakeArm(FINALS, seconds=0.01)
+    _place_once_elsewhere(arm, "yellow", lambda b: (b["x"] + 0.004, b["y"] - 0.002))
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"red": 1, "blue": 2, "yellow": 1}, mode="total")
+    assert run_until(s, lambda: s.task.ex.state == "done")
+    ex = s.task.ex
+    assert "not_delivered" in kinds(s) and not any(e["kind"] == "question" for e in ex.events)
+    snap = ex.ledger.snapshot()
+    assert snap["delivered"] == {"red": 1, "blue": 2, "yellow": 1} and snap["uncertain"] == {}
+    places = [tuple(e["xy"]) for e in ex.events if e["kind"] == "skill_start" and e["skill"] == "place"]
+    assert len(places) == 5 and len(set(places)) == 4          # the yellow's slot was used again
+
+
+def _plush_arm():
+    from agentic_sim.real_task.arm import FAKE_PLUSH_AT
+    return FakeArm([{"color": "red", "x": 0.22, "y": 0.15},
+                    {"color": "plush", "x": FAKE_PLUSH_AT[0], "y": FAKE_PLUSH_AT[1], "yaw": 0.4}], seconds=0.01)
+
+
+def test_a_plush_the_landing_check_missed_counts_when_the_next_look_sees_it():
+    """12/04 chat: the plush in the beige tray was not seen by its landing check; the order said it was still missing."""
+    arm = _plush_arm()
+    scan, hidden = arm.scan, []
+
+    def scan_():                    # the landing check right after the plush's place misses it, later looks see it
+        blocks, clear, reason = scan()
+        if any(b["color"] == "plush" and b["y"] < 0 for b in blocks) and not hidden:
+            hidden.append(1)
+            blocks = [b for b in blocks if b["color"] != "plush"]
+        return blocks, clear, reason
+    arm.scan = scan_
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"plush": 1, "red": 1}, mode="total")
+    assert run_until(s, lambda: s.task.ex.state == "done")
+    ex = s.task.ex
+    assert "late_verified" in kinds(s) and not any(e["kind"] == "question" for e in ex.events)
+    assert ex.ledger.snapshot()["delivered"] == {"plush": 1, "red": 1} and ex.ledger.snapshot()["uncertain"] == {}
+    assert sum(e["kind"] == "skill_start" and e["skill"] == "pick" for e in ex.events) == 2
+
+
+def test_a_plush_that_fell_out_of_the_beige_tray_is_taken_again():
+    """12/04 chat: released at P0 the plush went over the rim onto the table; it is the only one, so seen outside the
+    beige tray it was never delivered and is picked again."""
+    arm = _plush_arm()
+    _place_once_elsewhere(arm, "plush", lambda b: (0.19, -0.28))      # on the table past the beige rim
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"plush": 1}, mode="total")
+    assert run_until(s, lambda: s.task.ex.state == "done")
+    ex = s.task.ex
+    assert "not_delivered" in kinds(s)
+    assert ex.ledger.snapshot()["delivered"] == {"plush": 1} and ex.ledger.snapshot()["uncertain"] == {}
+
+
+def test_a_delivered_block_taken_from_the_beige_tray_shows_in_the_order_and_is_sent_again():
+    """12/04: blocks taken from the trays on the sly must show in the order at once. With the order done the arm keeps
+    looking from park; a delivered block gone from the beige tray in two looks is taken off and delivered again (into
+    the slot it left), quietly: no progress line for the idle looks and one task_done per finish."""
+    from agentic_sim.chat.zh import Words
+    from agentic_sim.config import load
+    arm = FakeArm(FINALS, seconds=0.01)
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"red": 1, "blue": 1}, mode="total")
+    assert run_until(s, lambda: s.task.ex.state == "done")
+    ex = s.task.ex
+    t0 = len(ex.events)
+    assert arm.remove("red", tray="beige")
+    arm.add("red", (0.24, 0.20))                        # put back into the pink tray
+    assert run_until(s, lambda: any(e["kind"] == "delivered_removed" for e in ex.events[t0:]), timeout=30)
+    assert run_until(s, lambda: ex.state == "done" and ex.ledger.delivered.get("red") == 1, timeout=30)
+    words = Words(load(ROOT / "configs/chat.yaml")["colors"])
+    gone = next(e for e in ex.events[t0:] if e["kind"] == "delivered_removed")
+    assert gone["color"] == "red" and "被拿走" in words.event(gone) and "補送" in words.event(gone)
+    watch = [e for e in ex.events if e["kind"] == "skill_start" and e.get("purpose") == "watch"]
+    assert watch and all(words.progress(e) is None for e in watch)
+    assert sum(e["kind"] == "task_done" for e in ex.events) == 2
+    red = [e["xy"] for e in ex.events if e["kind"] == "skill_start" and e["skill"] == "place" and e["color"] == "red"]
+    assert len(red) == 2 and red[1] == red[0]           # the red goes back into the slot it was taken from
+    assert len([b for b in arm.blocks if b["color"] == "red" and b["y"] < 0]) == 1
+
+
+def test_a_delivered_block_taken_away_with_none_left_asks_the_shortage_question():
+    arm = FakeArm([{"color": "red", "x": 0.22, "y": 0.15}], seconds=0.01)
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"red": 1}, mode="total")
+    assert run_until(s, lambda: s.task.ex.state == "done")
+    assert arm.remove("red", tray="beige")
+    assert run_until(s, lambda: s.task.ex.question is not None, timeout=30)
+    q = s.task.ex.question
+    assert q["kind"] == "shortage" and q["missing"] == {"red": 1}
+
+
+def test_a_block_hidden_by_the_plush_in_the_beige_tray_is_not_taken_for_gone():
+    arm = FakeArm([{"color": "red", "x": 0.22, "y": 0.15}], seconds=0.01)
+    scan = arm.scan
+
+    def plush_over_red():               # once the red is in the beige tray the plush stands there and hides it
+        blocks, clear, reason = scan()
+        red = [b for b in blocks if b["color"] == "red" and b["y"] < 0]
+        if red and arm.where == "park":
+            blocks = [b for b in blocks if b not in red] + [
+                {"color": "plush", "tray": "beige", "x": red[0]["x"] + 0.03, "y": red[0]["y"] - 0.03, "z_top": 0.09,
+                 "yaw": 0.0}]
+        return blocks, clear, reason
+    arm.scan = plush_over_red
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"red": 1}, mode="total")
+    assert run_until(s, lambda: s.task.ex.state == "done")
+    ex = s.task.ex
+    assert run_until(s, lambda: sum(e.get("purpose") == "watch" for e in ex.events if e["kind"] == "skill_start") >= 3,
+                     timeout=30)
+    assert "delivered_removed" not in kinds(s) and ex.ledger.delivered == {"red": 1}
+
+
+def test_an_order_or_a_look_during_an_idle_watch_look_goes_on_normally():
+    arm = FakeArm(FINALS, seconds=0.05)
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"red": 1}, mode="total")
+    assert run_until(s, lambda: s.task.ex.state == "done")
+    ex = s.task.ex
+    assert run_until(s, lambda: ex.skill is not None and ex.skill.params.get("purpose") == "watch", timeout=30)
+    ex.look_now()                                       # 看一下桌面 while the watch look is on: no error
+    h.cmd_task_order(counts={"blue": 1}, mode="add")
+    assert run_until(s, lambda: ex.state == "done" and ex.ledger.delivered == {"red": 1, "blue": 1}, timeout=30)

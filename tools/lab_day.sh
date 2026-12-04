@@ -45,6 +45,7 @@
 #     d455-capture finals: D455 depth + follower readings for the camera pose. --auto (empty table, torque on):
 #                  the arm visits ~14 poses itself along the rig's route (--auto --dry-run: preview only); without it: torque off, poses by hand
 #     corr-fit     sag correction CORR from the reach aim checks (k) taken with the current POSE
+#     rig-save     record the exported POSE / TRAYS / CORR in outputs/current-rig.sh: every terminal uses them
 #     d455-fit     fit the D455 pose from the capture (uv / MuJoCo) -> outputs/d455/pose_<date>.json; use POSE=...
 #     joints       read-only live joint readout; Enter + label saves a sample
 #     torque       read-only per-joint torque readback of the follower (end of day: all must be 0)
@@ -61,6 +62,18 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# The rig values in use (RIG_DATE / POSE / TRAYS / CORR) are kept in outputs/current-rig.sh (step `rig-save`): a terminal that
+# has not exported one takes it from there, and an exported value that differs is flagged before the arm moves
+# (12/04: a second terminal still had the morning's POSE and every grasp missed by 2 cm).
+RIG_FILE=outputs/current-rig.sh
+RIG_DIFF=()
+if [[ -e "$RIG_FILE" ]]; then
+  while IFS='=' read -r k v; do
+    cur="${!k:-}"
+    if [[ -z "$cur" ]]; then export "$k=$v"
+    elif [[ "$cur" != "$v" ]]; then RIG_DIFF+=("$k=$cur（$RIG_FILE: $v）"); fi
+  done < <(grep -E '^(RIG_DATE|POSE|TRAYS|CORR)=' "$RIG_FILE")
+fi
 PY="${PY:-$HOME/miniconda3/envs/lerobot/bin/python}"
 DATE="${LAB_DATE:-$(date +%y%m%d)}"
 RIG="${RIG_DATE:-$DATE}"   # routes, tray corners and setup taught on this day (reuse them on a later day)
@@ -85,12 +98,27 @@ if [[ -n "${FAKE:-}" ]]; then MOTION=(--fake); else MOTION=(--config "$CONFIG" -
 [[ -n "${MANUAL_ALIGN:-}" ]] && MOTION+=(--manual-align)
 REPLACE_FLAG=(); [[ -n "${REPLACE:-}" ]] && REPLACE_FLAG=(--replace)
 need() { for f in "$@"; do [[ -e "$f" ]] || { echo "missing $f — run the earlier step first" >&2; exit 1; }; done; }
+# Before the arm moves: the rig values this terminal uses, and a stop when they differ from rig-save's
+rig_check() {
+  echo "rig: POSE=${POSE:-（預設）} TRAYS=$TRAYS CORR=${CORR:-（預設）}"
+  if ((${#RIG_DIFF[@]})); then
+    printf '注意：這個終端的設定跟 rig-save 記錄的不同：%s\n' "${RIG_DIFF[@]}"
+    read -r -p "用這個終端的值繼續？[y/N] " ans </dev/tty
+    [[ "$ans" == y || "$ans" == Y ]] || { echo "停止。unset 那個變數，或 export 成正確的值後再跑（或 rig-save 記成新值）"; exit 1; }
+  fi
+}
 say() { printf '\n== %s\n' "$*"; }
 
 step="${1:-env}"; shift || true
 case "$step" in
+  rig-save)
+    # Record the rig values exported in this terminal as the ones every terminal uses (after d455-fit / trays / corr-fit)
+    { echo "# rig values in use: tools/lab_day.sh rig-save $(date '+%F %T')"
+      for k in RIG_DATE POSE TRAYS CORR; do [[ -n "${!k:-}" ]] && echo "$k=${!k}"; done; } > "$RIG_FILE"
+    cat "$RIG_FILE" ;;
   env)
     say "date $DATE  rig $RIG  layout $LAYOUT"
+    echo "rig: POSE=${POSE:-（預設）} TRAYS=$TRAYS CORR=${CORR:-（預設）}"; ((${#RIG_DIFF[@]})) && printf '  ≠ rig-save: %s\n' "${RIG_DIFF[@]}"
     git log --oneline -1
     git status --short --untracked-files=no | head
     grep -E '^control_hz' "$CONFIG" || true
@@ -117,8 +145,9 @@ case "$step" in
     name="${1:-trays-$(date +%H%M)}"; root="outputs/$DATE-camera"; mkdir -p "$root"
     [[ -e "$root/measurements.json" ]] || cp outputs/261125-camera/measurements.json "$root/"  # same printed markers
     say "markers 40/41/42 and both trays fully in view (beige right edge too); s saves, q quits"
-    "$CAMPY" tools/calibrate_real_cameras.py --root "$root" global --config "$CONFIG" --name "$name" \
-      --compare "$(dirname "$REFERENCE")"
+    # compare with the previous reference set when it has one (a `locate` image used as REFERENCE has no reference.json)
+    prev="$(dirname "$REFERENCE")"; CMP=(); [[ -e "$prev/reference.json" ]] && CMP=(--compare "$prev")
+    "$CAMPY" tools/calibrate_real_cameras.py --root "$root" global --config "$CONFIG" --name "$name" "${CMP[@]}"
     if [[ -e "$root/$name/rgb.png" ]]; then
       echo "$root/$name/rgb.png" > outputs/current-reference.txt
       echo "overlay now uses $root/$name/rgb.png; re-teach both drop routes (REPLACE=1) after a tray move"
@@ -245,11 +274,13 @@ PYEOF
     TRAY_ARG=(); [[ -e "$TRAYS" ]] && TRAY_ARG=(--trays "$TRAYS")
     "$PY" tools/finals_reach.py preview --serial "$D455" "${TRAY_ARG[@]}" ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@" ;;
   reach)
+    rig_check
     need "$ROUTE"
     TRAY_ARG=(); [[ -e "$TRAYS" ]] && TRAY_ARG=(--trays "$TRAYS")
     "$PY" tools/finals_reach.py reach --serial "$D455" --route "$ROUTE" --config "$CONFIG" "${TRAY_ARG[@]}" \
         ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${SPEED:+--speed "$SPEED"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@" ;;
   task-server)
+    rig_check
     if [[ -n "${FAKE_TABLE:-}" ]]; then
       "$PY" tools/real_task_server.py --fake "$FAKE_TABLE" ${STANDBY_AFTER:+--standby-after "$STANDBY_AFTER"} "$@"
     else
@@ -259,6 +290,7 @@ PYEOF
           ${PLUSH_POLICY:+--plush-policy "$PLUSH_POLICY"} ${LABEL:+--trial-label "$LABEL"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@"
     fi ;;
   grasp-map)
+    rig_check
     # docs/grasp-refine.md: measure a program grasp per cell, before / after a refinement round
     obj="${1:-plush}"; shift || true
     if [[ "$obj" == report ]]; then
@@ -331,7 +363,7 @@ print(list(a.__path__)[0] + ":" + list(b.__path__)[0])' 2>/dev/null); then
     cap="${CAPTURE:-$(ls -d outputs/d455/capture-* | tail -1)}"
     MENAGERIE_DIR="${MENAGERIE_DIR:-$ROOT/outputs/mujoco_menagerie}" uv run -q --with opencv-python-headless \
         tools/finals_calib.py fit --capture "$cap" ${POSE:+--init "$POSE"} --out "outputs/d455/pose_$DATE.json" "$@"
-    echo "use it: export POSE=outputs/d455/pose_$DATE.json" ;;
+    echo "use it: export POSE=outputs/d455/pose_$DATE.json; tools/lab_day.sh rig-save" ;;
   joints)
     # Read-only joint readout for the joint-map check and touch points (writes nothing to the arm, torque stays off).
     # Each Enter saves the current reading with a typed label to outputs/<date>-joints/samples.jsonl; q quits.

@@ -305,30 +305,30 @@ body:not(.devinfo) .usage { display: none !important; }
 .usage .bar i { display: block; height: 100%; background: var(--progress); }
 .usage .bar i.high { background: var(--error); }
 
-/* 展示模式 (12/03: one external screen; the judges read it from a few metres, the operator types on it): every text
+/* 展示模式 (12/03: one external screen; 12/04: the chat column 2 pt smaller; the judges read it from a few metres, the operator types on it): every text
    about 1.4x the wide-screen size, the map and wrist view wider, the order board on top, developer bits hidden.
    Placed last so it wins over the wide-screen sizes above (it used to be 18 px against their 19 px). */
 .board { display: none; margin: 0 16px 10px; padding: 12px 16px 14px; border-radius: 12px; background: var(--surface);
   border: 1px solid var(--border); }
 .board .bhead { display: flex; align-items: baseline; gap: 12px; }
-.board .bhead .t { font-weight: 650; font-size: 22px; }
-.board .clock { margin-left: auto; font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.board .bhead .t { font-weight: 650; font-size: calc(22px - 2pt); }
+.board .clock { margin-left: auto; font-size: calc(30px - 2pt); font-weight: 700; font-variant-numeric: tabular-nums; }
 .board .brows { display: flex; flex-wrap: wrap; gap: 10px 14px; margin: 10px 0; }
 .board .bc { display: inline-flex; align-items: center; gap: 10px; padding: 6px 14px; border-radius: 10px;
-  background: var(--surface-2); font-size: 26px; }
+  background: var(--surface-2); font-size: calc(26px - 2pt); }
 .board .bc i { width: 26px; height: 26px; border-radius: 5px; flex: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
-.board .bc b { font-size: 32px; font-variant-numeric: tabular-nums; }
+.board .bc b { font-size: calc(32px - 2pt); font-variant-numeric: tabular-nums; }
 .board .bc.ok { background: color-mix(in srgb, var(--progress) 15%, transparent); }
 .board .bc.ok b::after { content: " ✓"; color: var(--progress); }
 .board .bc.extra { opacity: .7; }
-.board .bnow { display: flex; align-items: center; gap: 12px; font-size: 32px; font-weight: 700; color: var(--progress); }
+.board .bnow { display: flex; align-items: center; gap: 12px; font-size: calc(32px - 2pt); font-weight: 700; color: var(--progress); }
 .board .bnow .pulse { width: 14px; height: 14px; border-radius: 50%; background: currentColor; flex: none;
   animation: pulse 1.2s ease-in-out infinite; }
 .board .bnow.ask { color: var(--q-text); }
 .board .bnow.wait { color: #c2410c; }
 .board .bnow.done .pulse { animation: none; }
 .row.seen .short { display: none; }
-body.show { font-size: 26px; }
+body.show { font-size: calc(26px - 2pt); }
 body.show .app { max-width: none; padding: 0 24px; }
 body.show header h1 { font-size: 30px; }
 body.show .status { font-size: 18px; }
@@ -344,25 +344,25 @@ body.show .map .lbl { font-size: 14px; }
 body.show .map .slot-t { font-size: 11px; }
 body.show .board:not([hidden]) { display: block; }
 body.show .bubble { padding: 12px 18px; max-width: 92%; }
-body.show .progress, body.show .note { font-size: 24px; }
+body.show .progress, body.show .note { font-size: calc(24px - 2pt); }
 body.show .pgroup .more { display: none; }
-body.show .pgroup .plist .progress { font-size: 20px; }
-body.show .row.qref .bubble, body.show .row.toolrun .bubble { font-size: 22px; }
+body.show .pgroup .plist .progress { font-size: calc(20px - 2pt); }
+body.show .row.qref .bubble, body.show .row.toolrun .bubble { font-size: calc(22px - 2pt); }
 body.show .row.seen .full { display: none; }
 body.show .row.seen .short { display: inline; }
 body.show .row.seen .bubble { color: var(--muted); }
-body.show .thinking { font-size: 22px; }
+body.show .thinking { font-size: calc(22px - 2pt); }
 body.show .question { padding: 16px 20px; }
-body.show .question .label { font-size: 18px; }
-body.show .question .text { font-size: 30px; }
-body.show .chip { font-size: 24px; padding: 8px 20px; }
+body.show .question .label { font-size: calc(18px - 2pt); }
+body.show .question .text { font-size: calc(30px - 2pt); }
+body.show .chip { font-size: calc(24px - 2pt); padding: 8px 20px; }
 body.show .map summary .t, body.show .wrist-head .t { font-size: 22px; }
 body.show .map summary .place, body.show .wrist-head .sub { font-size: 20px; }
 body.show .map .legend { display: none; }
-body.show textarea { font-size: 26px; max-height: 160px; }
+body.show textarea { font-size: calc(26px - 2pt); max-height: 160px; }
 body.show .icon { width: 52px; height: 52px; }
 body.show .icon svg { width: 24px; height: 24px; }
-body.show .hint { font-size: 18px; }
+body.show .hint { font-size: calc(18px - 2pt); }
 body.show .usage, body.show .usage-toggle { display: none !important; }
 
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
@@ -477,6 +477,7 @@ body.show .usage, body.show .usage-toggle { display: none !important; }
 const $ = (id) => document.getElementById(id);
 const log = $("log"), input = $("input"), sendBtn = $("send"), micBtn = $("mic"), hint = $("hint");
 let ready = false, busy = false, thinkingEl = null, liveProgress = null;
+let okStatus = "";             // the last status before a link drop: shown again when the link is back
 
 // ---- answer binding (same rule as agentic_sim.chat.display_binding) ------------------------------------------
 // onScreen: the question id the page shows now. bound: the id shown when the input box went from empty to non-empty.
@@ -640,7 +641,7 @@ function setStatus(text, state) {
 // ---- server messages ------------------------------------------------------------------------------------
 function handle(m) {
   switch (m.kind) {
-    case "status": setStatus(m.text, ready ? "ok" : ""); break;
+    case "status": okStatus = m.text; setStatus(m.text, ready ? "ok" : ""); break;
     case "fatal": setStatus("無法啟動", "bad"); addRow("error", m.text); break;
     case "ready":
       ready = true; input.disabled = false; micBtn.disabled = false; $("toolbtn").disabled = false; setBusy(false); input.focus();
@@ -648,7 +649,7 @@ function handle(m) {
       setStatus($("status").textContent, "ok");
       break;
     case "conn":
-      if (!m.ok) setStatus("模擬器連線中斷，重試中…", "bad"); else setStatus($("status").textContent, "ok");
+      if (!m.ok) setStatus("模擬器連線中斷，重試中…", "bad"); else setStatus(okStatus || "已連線", "ok");
       break;
     case "user": addRow("user", m.text); break;
     case "tool": addToolRow(m.name, m.label); break;

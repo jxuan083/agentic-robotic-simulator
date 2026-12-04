@@ -409,17 +409,24 @@ class TaskExecutor:
         return self._reach_cache[key]
 
     def _take_pin(self, pin: dict, av: list):
-        """Resolve a pinned pick among the available blocks of its colour. Returns the block, or None when the named
-        block is out of reach (then that one block is taken off the order and pick_rejected says why)."""
+        """Resolve a pinned pick among the available blocks of its colour. The named block out of reach: the block the
+        same words mean among the reachable ones (pick_target with instead_of; 12/04 practice field, 「最左邊那顆藍色」
+        lay beyond the reach and the order ended with nothing). None when no block of the colour is reachable (that
+        one block is taken off the order and pick_rejected says why)."""
         self.pins.remove(pin)
         c = pin["color"]
         blocks = [{"block": b, "xy": self.block_xy(b)} for b in av]
         best, tie = resolve(blocks, pin["ref"], self.pick_frame, self.ctrl.pan[:2])
         if not self.reachable(best["xy"]):
-            left = sum(self.reachable(x["xy"]) for x in blocks if x is not best)
+            ok = [x for x in blocks if x is not best and self.reachable(x["xy"])]
+            if ok:
+                alt, tie = resolve(ok, pin["ref"], self.pick_frame, self.ctrl.pan[:2])
+                self.emit("pick_target", color=c, ref=pin["ref"], block=alt["block"], xy=alt["xy"], tie=tie,
+                          instead_of=best["block"])
+                return alt["block"]
             self._write(self.ledger.set_order({c: max(0, self.ledger.target.get(c, 0) - 1)}, "set", self.t))
             self.emit("pick_rejected", color=c, ref=pin["ref"], block=best["block"], xy=best["xy"],
-                      reason="unreachable", reachable_left=left)
+                      reason="unreachable", reachable_left=0)
             return None
         self.emit("pick_target", color=c, ref=pin["ref"], block=best["block"], xy=best["xy"], tie=tie)
         return best["block"]
@@ -469,6 +476,12 @@ class TaskExecutor:
         self._ask("removal", f"Holding the {self.color(b)} block until it is taken off the gripper. "
                   f"Say when it is gone (removed).", ("removed",), block=b, color=self.color(b))
 
+    def _missed_left(self, needed: dict) -> dict:
+        """Per missing colour: blocks still in the storage tray but skipped after missed grasps (snapshot mode)."""
+        return {c: sum(1 for b in (self.inventory or {}).get("blocks", {}).get(c, []) if b in self.skipped
+                       and b not in self.delivered_blocks and b != self.holding) if self.snapshot_mode else 0
+                for c in needed}
+
     def _ask_shortage(self, needed: dict):
         led = self.ledger
         self._asked_shortage = led.revision
@@ -494,18 +507,18 @@ class TaskExecutor:
                " or ".join({"substitute": "substitute another colour (substitute <colour>)",
                             "reduce": "reduce the order (reduce)", "wait": "wait for more (wait)"}[o]
                            for o in options).capitalize() + "?")
+        if missed_now := {c: n for c, n in self._missed_left(needed).items() if n}:
+            # 12/04: a purple skipped after two misses still lay in the pink tray; "none left" sent people looking
+            txt = txt.replace(" and none left in the storage tray.",
+                              "; left in the storage tray but missed twice: "
+                              + ", ".join(f"{n} {c}" for c, n in missed_now.items()) + ".")
         far = {}
         if self.skip_unreachable:
             for c in needed:
                 n = sum(not self.reachable(self.block_xy(b)) for b in self.available(c))
                 if n:
                     far[c] = n
-        missed = {}
-        for c in needed:
-            n = sum(1 for b in (self.inventory or {}).get("blocks", {}).get(c, []) if b in self.skipped
-                    and b not in self.delivered_blocks and b != self.holding) if self.snapshot_mode else 0
-            if n:
-                missed[c] = n
+        missed = {c: n for c, n in self._missed_left(needed).items() if n}
         if missed:
             kw0 = {"missed": missed}
         else:
@@ -762,10 +775,10 @@ class TaskExecutor:
                 "colors_in_scene": sorted(set(self.world.colors)), "events": len(self.events)}
 
     def pick_view(self) -> dict:
-        """For task_state only (not the per-frame panel): the blocks a position can name, the frame and the pan axis.
-        Nothing observed yet: no block list (the chat then leaves the check to the executor)."""
+        """For task_state only (not the per-frame panel): the blocks a position can name, the frame and the pan axis;
+        no_return (the chat keeps what is delivered once an order is done). Nothing observed yet: no block list (the chat then leaves the check to the executor)."""
         out = {"pins": [dict(p) for p in self.pins], "pick_frame": dict(self.pick_frame),
-               "pan_xy": [float(x) for x in self.ctrl.pan[:2]]}
+               "pan_xy": [float(x) for x in self.ctrl.pan[:2]], "no_return": self.no_return}
         if self.obs is not None:
             out["storage_blocks"] = self.storage_blocks()
             out["skipped_blocks"] = [{"block": b, "color": self.color(b), "xy": self.block_xy(b)}   # missed: left

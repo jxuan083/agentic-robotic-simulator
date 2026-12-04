@@ -107,6 +107,12 @@ class Ledger:
         self.uncertain[color] = self.uncertain.get(color, 0) + 1
         return self._event(t, "uncertain", color=color, block=block, reason=reason)
 
+    def clear_uncertain(self, color: str, t: float, block: int | None = None, reason: str = "") -> dict:
+        """An unverified outcome settled by a later look (the block seen back where it was taken, or in the tray)."""
+        if self.uncertain.get(color, 0) > 0:
+            self.uncertain[color] -= 1
+        return self._event(t, "uncertain_cleared", color=color, block=block, reason=reason)
+
     # ---- replay ------------------------------------------------------------------------
     @classmethod
     def replay(cls, events) -> "Ledger":
@@ -122,6 +128,8 @@ class Ledger:
                 led.accept_extra(e["color"], e["n"], e["t"])
             elif k == "uncertain":
                 led.mark_uncertain(e["color"], e["t"], e.get("block"), e.get("reason", ""))
+            elif k == "uncertain_cleared":
+                led.clear_uncertain(e["color"], e["t"], e.get("block"), e.get("reason", ""))
             else:
                 continue
             if "ledger" in e and led.snapshot() != e["ledger"]:

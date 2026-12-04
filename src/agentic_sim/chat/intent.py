@@ -176,6 +176,13 @@ CONTINUE = re.compile(r"繼續|好了|好囉|可以了|[拿取]走了|處理[好
 PROMISE = re.compile(r"(好的|沒問題|馬上|立刻|正在|我來|我會|這就).{0,8}(夾|拿|放|送|搬|移|加快|放慢|減慢|轉|開|關|停|調)")
 # a reply claiming a look the program did not take (「我重新確認桌面」): only the 看桌面 tool looks
 LOOK_CLAIM = re.compile(r"(重新|再次|已經|幫你|我來|正在).{0,4}(確認|看|掃|檢查|觀察)")
+# 12/04 finals semantic test, Q4 both runs: 「把米盤上的藍色拿回來」 became a pick from the pink tray; on the real arm
+# nothing comes back out of the beige tray (no_return)
+RETRIEVE = re.compile(r"(米盤|放置盤|placement|beige)[^，。,.]{0,10}(拿回|取回|拿出來|收回|退回|放回|拿走|take|bring|put)"
+                      r"|(取回|收回|退回)|\b(take|bring|put)\b.{0,20}\bback\b.{0,30}\b(beige|placement)\b",
+                      re.IGNORECASE)
+# 「幫我泡一杯咖啡」: a request for something else, read as chat and answered politely, never refused (12/04 Q4)
+REQUEST = re.compile(r"^\s*(請|麻煩)?\s*(你)?\s*(幫我|幫忙|替我|給我去|去幫|可以幫我|能不能幫我)")
 # Program-side guards for phrasings the Q4 model got wrong every time in the finals semantic test (11/30)
 ORDINAL = re.compile(rf"第\s*[{NUM_CHARS}]+\s*[顆個]")          # 「第二顆藍色」: not a position the program knows
 WHOLE_SET = re.compile(r"全部(都)?(改|換)成|整張|總共|^\s*(我|那)?(就)?只要(?!再|加)")   # 「全部改成一顆紅色」, 「只要兩顆黃色就好」 (「紅色只要兩顆」: red only)
@@ -446,6 +453,62 @@ def first_color(text: str, words) -> str | None:
     return None
 
 
+EN_NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8}
+CLAUSE_SPLIT = re.compile(r"[、，,；;。]|和|跟|與|及|還有|\band\b|\bplus\b", re.I)
+NOT_PLAIN = re.compile(r"改|再|加|多|少|不要|另外|總共|共|各|剩|換|只|全部|都|除了|instead|more|less|only|each|all|"
+                       r"except|change|remove|another|again", re.I)
+ZH_COUNT = re.compile(rf"([{NUM_CHARS}]+)\s*[顆個隻塊]?\s*$")
+
+
+def _zh_num(n: str) -> int | None:
+    n = n.translate(str.maketrans("０１２３４５６７８９", "0123456789"))
+    if n.isdigit():
+        return int(n)
+    if len(n) == 2 and n[0] == "十" and n[1] in ZH_NUM:
+        return 10 + ZH_NUM[n[1]]
+    return ZH_NUM.get(n)
+
+
+def explicit_counts(text: str, words) -> dict | None:
+    """The order spelled out clause by clause, each one count and one colour (「一隻柴犬，三個深綠，一個紫色」
+    「two red and one blue」), in the order said; None when any clause is not that plain, or words that change an
+    order are in it (改／再／不要／各…: left to the model and the other guards). 12/04 finals combinations, Q4: in a
+    five-part order the plush was dropped, and 「…兩個黃色，黃色先放」 became three yellow."""
+    if not text or NOT_PLAIN.search(text):
+        return None
+    t = FIRST.sub("", text)
+    out = {}
+    for clause in CLAUSE_SPLIT.split(t):
+        low = clause.strip().lower()
+        if not low:
+            continue
+        hits = [(low.find(w), low.find(w) + len(w), c) for c, v in words.cfg.items() for w in v.get("words", [])
+                if w and w in low]
+        hits = [h for h in hits if not any(o[0] <= h[0] and h[1] <= o[1] and o[1] - o[0] > h[1] - h[0] for o in hits)]
+        colors = {c for _, _, c in hits}
+        if not colors:
+            if re.search(r"[a-z\u4e00-\u9fff]", low) and re.search(rf"[{NUM_CHARS}]|\b(one|two|three)\b", low):
+                return None         # a count with no colour (「再一顆」 is caught above): not plain
+            continue
+        if len(colors) != 1:
+            return None
+        c = next(iter(colors))
+        start = min(h[0] for h in hits)
+        head = re.sub(r"^(請|麻煩)?(你)?(幫我|給我|我要|我想要|要|拿|送|夾|i want|give me|please bring|bring)\s*", "",
+                      low[:start].strip())
+        m = ZH_COUNT.search(head)
+        en = re.search(r"\b(a|an|one|two|three|four|five|six|seven|eight|\d+)\s*$", head)
+        n = _zh_num(m.group(1)) if m else (EN_NUM.get(en.group(1), None) if en and not en.group(1).isdigit()
+                                          else int(en.group(1)) if en else None)
+        if n is None:
+            tail = ZH_COUNT.search(low[start:]) if re.search(r"[顆個隻塊]", low[start:]) else None
+            n = _zh_num(tail.group(1)) if tail else None
+        if n is None or c in out:
+            return None
+        out[c] = n
+    return out or None
+
+
 def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_delivered: bool = False,
          context: str = "") -> Action:
     """keep_delivered (no_return): once an order is complete, a new full order (「深綠」「要黃藍深綠」) only sets the
@@ -453,6 +516,9 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
     nobody takes back. 「總共／全部／只要…」 still replaces the whole order. context: the user's words while the
     system was asking back (asked_context), for guessed_colors."""
     from agentic_sim.task.ledger import Ledger
+    # the executor's own no_return (the real arm, always on) as well: 12/04 practice field, configs/chat.yaml no_return
+    # off, 「purple one」「one dog」 after a finished order replaced it and every delivered colour was "over"
+    keep_delivered = keep_delivered or bool(st.get("no_return"))
     k = intent.get("intent")
     reply = (intent.get("reply") or "").strip()[:200]
     led = st.get("ledger") or {}
@@ -469,6 +535,9 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
             (not k.startswith("order") or not said_colors(text, words) or not MORE.search(text)):
         return Action("send", "好的，手臂重新看備料盤後繼續。", "task_continue", {}, "continue")
     reply = plain_reply(reply, words)
+    if keep_delivered and RETRIEVE.search(text) and not q:
+        return rej("送進米盤的不會再拿回來（實機規則：送出的不收回）。要拿走請直接用手拿，"
+                   "下次看桌面時送達數會自動扣掉，需要的話手臂會補送。", "reject(retrieve)")
     tray = take_all(text, intent, st, words, context)
     if tray:       # target = the tray, plus what is in the hand, being set down, or delivered (so the need is the tray)
         counts = dict(tray)
@@ -525,6 +594,9 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
         if guard:
             return ask(guard, "clarify(guard)")
         items = _items(intent)
+        spelled = explicit_counts(text, words) if k in ("order_total", "order_set") else None
+        if spelled and spelled != {c: n for c, n in items.items() if n > 0}:
+            items = spelled             # the counts as said, not as the model added them up
         if not items:
             return ask(reply or "要哪些顏色、各幾顆？")
         if any(n < 0 or n > max_count for n in items.values()):
@@ -543,6 +615,24 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
             if kept:
                 mode = "set"
         new = Ledger.compose(target, items, mode)
+        if new.get("plush", 0) > 1:
+            # one toy on the table (12/04: its delivery was not verified, 「one dog」 again was read as one more and
+            # the order wanted two): the order keeps one; the executor settles the unverified one by its next look
+            items = dict(items)
+            items["plush"] = max(0, items.get("plush", 0) - (new["plush"] - 1))
+            if not items["plush"]:
+                del items["plush"]
+            if (led.get("delivered") or {}).get("plush"):
+                note = f"{words.color('plush')}只有一隻，已經送到米盤了。"
+            elif target.get("plush"):
+                note = f"{words.color('plush')}只有一隻，已經在需求裡，手臂會繼續送（上一次沒確認到的，下次看桌面會再核對）。"
+            else:
+                note = f"{words.color('plush')}只有一隻，只送一隻。"
+            if not any(n > 0 for n in items.values()) and mode == "add":
+                return info(note)
+            new = Ledger.compose(target, items, mode)
+        else:
+            note = ""
         over = {c: n for c, n in new.items() if n > max_count}
         if over:
             c = next(iter(over))
@@ -562,6 +652,8 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
             confirm = f"好的，{'、'.join(parts)}，其他顏色不變。"
             if k == "order_total":     # kept (keep_delivered)
                 confirm = f"好的，需求改為 {words.counts(new)}（米盤上已經有的照算）。"
+        if note:
+            confirm += note
         if keep_delivered:
             dropped = {c: d - new.get(c, 0) for c, d in (led.get("delivered") or {}).items() if d > new.get(c, 0)}
             if dropped:
@@ -631,6 +723,18 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
             args["color"] = c
         if choice == "place_at":
             xy = intent.get("xy")
+            pa = intent.get("place_at")      # 12/04 Q4: {"place_at": {"x": 0.3, "y": 0.05}} instead of xy
+            if not xy and isinstance(pa, dict) and {"x", "y"} <= set(pa):
+                xy = [pa["x"], pa["y"]]
+            elif not xy and isinstance(pa, (list, tuple)):
+                xy = list(pa)
+            if not xy or len(xy) != 2:       # the two numbers said (「放到 0.30, 0.05 的位置」)
+                nums = re.findall(r"-?\d+(?:\.\d+)?", text)
+                xy = nums if len(nums) == 2 else xy
+            try:
+                xy = [float(xy[0]), float(xy[1])] if xy and len(xy) == 2 else None
+            except (TypeError, ValueError):
+                xy = None
             if not xy or len(xy) != 2:
                 return Action("say", "要放到哪裡？請給桌面座標（公尺），例如 0.30 0.05。", intent=k, reply="ask",
                               followup="xy")
@@ -644,6 +748,8 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
     if k == "clarify":
         return ask(reply or "可以再說清楚一點嗎？")
     if k == "chat":
+        if REQUEST.search(text) and not said_colors(text, words):      # the plush counts as said too
+            return rej("這個我做不到：我只能分揀桌上的積木和柴犬玩偶。要手臂做事請直接下單，例如「我要一顆紅色」。")
         if not reply or PROMISE.search(reply) or LOOK_CLAIM.search(reply):
             return rej("這個我做不到。要手臂做事請直接下單，例如「我要一顆紅色」；問進度可以說「現在做到哪？」。")
         return info(reply)
@@ -688,22 +794,23 @@ def plan_pick(intent: dict, st: dict, words, max_count: int, target: dict, scene
     name, where = words.color(c), said_where(ref, text)
     if c not in scene:
         return Action("say", f"場景裡沒有{words.item(c)}。", intent=k, reply="reject")
+    ok_text = f"好的，夾{where}那顆{name}。"
     if "storage_blocks" in st:
         blocks = [b for b in st["storage_blocks"] if b["color"] == c]
         if not blocks:
             return Action("say", f"備料盤裡已經沒有{words.item(c)}了。", intent=k, reply="reject")
-        best, tie = resolve(blocks, ref, st.get("pick_frame"), st.get("pan_xy") or (0.0, 0.0))
-        if tie:
-            return Action("say", f"有不只一顆{name}在{where}附近，說清楚一點好嗎？例如「最左邊那顆{name}」。",
-                          intent=k, reply="ask")
+        # 12/04 practice field: two blues level on the left were asked back (「說清楚一點好嗎？例如『最左邊那顆藍色』」,
+        # the words just said) and the out-of-reach one was dropped. Now a near-tie takes the best-scoring block (the
+        # executor does the same) and an out-of-reach block gives way to the one the words mean among the reachable.
+        best, _ = resolve(blocks, ref, st.get("pick_frame"), st.get("pan_xy") or (0.0, 0.0))
         if not best["reachable"]:
-            ok = sum(1 for b in blocks if b["reachable"])
-            more = f"另外有 {ok} 顆{name}夾得到，要改夾其中一顆嗎？" if ok else f"其他{name}也都夾不到。"
-            return Action("say", f"{where}那顆{name}在手臂範圍外，夾不到。{more}", intent=k,
-                          reply="ask" if ok else "reject")
+            if not any(b["reachable"] for b in blocks):
+                return Action("say", f"{where}那顆{name}在手臂範圍外，夾不到，其他{name}也都夾不到。", intent=k,
+                              reply="reject")
+            ok_text = f"好的。{where}那顆{name}在手臂範圍外，改夾手臂範圍內{where}那顆{name}。"
     new = Ledger.compose(target, {c: 1}, "add")
     if new.get(c, 0) > max_count:
         return Action("say", f"一個顏色最多 {max_count} 顆，{name}已經要 {target.get(c, 0)} 顆，需求沒有改。",
                       intent=k, reply="reject")
-    return Action("send", f"好的，夾{where}那顆{name}。", "task_order",
+    return Action("send", ok_text, "task_order",
                   {"counts": {c: 1}, "mode": "add", "pick": {"color": c, "ref": ref}}, k)

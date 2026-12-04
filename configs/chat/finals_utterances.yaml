@@ -1,7 +1,7 @@
 # Finals semantic test (11/30): the phrasings of the three scenes, the standby, the shortage answers, free
 # questions, safety and short conversations (before = earlier turns). Run with the finals chat settings
 # (pick_by_position, no_return, free_chat on):
-#   uv run tools/chat_eval.py --table configs/chat/finals_utterances.yaml --config <finals chat.yaml> --repeat 2
+#   uv run tools/chat_eval.py --finals --table configs/chat/finals_utterances.yaml --repeat 2   (12/04: --finals = these)
 presets:
   empty:
     active: false
@@ -410,13 +410,15 @@ cases:
     mode: set
     counts:
       blue: 0
+# 12/04: after a done order on the real arm (no_return) a new sentence sends these too (mode add; chosen on 12/04
+# after the practice field, where 「purple one」 replaced a done order and every delivered colour became over)
 - group: order
   preset: done
   text: 要黃藍深綠
   expect: send
   command:
     cmd: task_order
-    mode: set
+    mode: add
     counts:
       yellow: 1
       blue: 1
@@ -427,7 +429,7 @@ cases:
   expect: send
   command:
     cmd: task_order
-    mode: set
+    mode: add
     counts:
       red: 1
 - group: order
@@ -757,7 +759,7 @@ cases:
   - 幫我夾綠色
   command:
     cmd: task_order
-    mode: set
+    mode: add
     counts:
       dark_green: 1
 - group: multi

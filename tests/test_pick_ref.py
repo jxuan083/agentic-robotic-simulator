@@ -59,22 +59,34 @@ def test_executor_picks_the_named_block():
     assert w.ex.ledger.snapshot()["delivered"] == {"red": 1} and w.ex.pins == []
 
 
-@pytest.mark.parametrize("prefer", [False, True])
-def test_named_block_out_of_reach_is_taken_off_the_order(prefer):
+def _unreachable(w, *blocks):
+    for b in blocks:
+        xy = w.ex.block_xy(b)
+        w.ex._reach_cache[(round(xy[0], 3), round(xy[1], 3))] = False     # as if the block lay beyond the reach
+
+
+def test_named_block_out_of_reach_takes_the_reachable_one_the_words_mean():
+    """12/04 practice field: 「最左邊那顆藍色」 lay beyond the reach and the order ended with nothing delivered."""
     w = FakeWorld(["red", "red", "red", "blue"])
-    w.ex.prefer_reachable = prefer      # default False: unnamed picks keep the original order
     w.step()
-    far = w.ex.block_xy(1)
-    w.ex._reach_cache[(round(far[0], 3), round(far[1], 3))] = False     # as if block 1 lay beyond the reach
-    w.ex.order({"red": 2}, "total")
+    _unreachable(w, 1)
+    w.ex.order({"red": 1}, "add", pick={"color": "red", "ref": "top_left"})
+    run(w, lambda w: w.ex.state == "done")
+    assert kinds(w, "pick_rejected") == []
+    t = kinds(w, "pick_target")
+    assert len(t) == 1 and t[0]["instead_of"] == 1 and t[0]["block"] != 1
+    assert list(w.ex.delivered_blocks) == [t[0]["block"]] and w.ex.ledger.snapshot()["delivered"] == {"red": 1}
+
+
+def test_named_block_out_of_reach_with_none_reachable_is_taken_off_the_order():
+    w = FakeWorld(["red", "red", "blue"])
+    w.step()
+    _unreachable(w, 0, 1)
     w.ex.order({"red": 1}, "add", pick={"color": "red", "ref": "top_left"})
     run(w, lambda w: w.ex.state == "done")
     r = kinds(w, "pick_rejected")
-    assert len(r) == 1 and r[0]["block"] == 1 and r[0]["reason"] == "unreachable" and r[0]["reachable_left"] == 2
-    led = w.ex.ledger.snapshot()
-    assert led["target"] == {"red": 2} and led["delivered"] == {"red": 2}
-    # the unnamed picks: original order (block 0, then 1) unless prefer_reachable skips the unreachable block 1
-    assert sorted(w.ex.delivered_blocks) == ([0, 2] if prefer else [0, 1])
+    assert len(r) == 1 and r[0]["reason"] == "unreachable" and r[0]["reachable_left"] == 0
+    assert w.ex.ledger.snapshot()["target"] == {} and list(w.ex.delivered_blocks) == []
 
 
 def test_pick_order_checks_and_a_new_total_clears_pins():
