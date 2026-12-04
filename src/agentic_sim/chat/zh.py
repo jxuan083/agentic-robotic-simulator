@@ -7,7 +7,8 @@ from agentic_sim.task.pick_ref import REF_ZH
 NUM = {0: "零", 1: "一", 2: "兩", 3: "三", 4: "四", 5: "五", 6: "六", 7: "七", 8: "八", 9: "九", 10: "十"}
 ORD = {**NUM, 2: "二"}   # ordinals: 第二顆, not 第兩顆
 CHOICE_ZH = {"return": "放回原位", "place_at": "放到指定位置", "deliver": "照樣送出", "substitute": "換成其他顏色",
-             "reduce": "減少數量", "wait": "等補料", "hold": "停住等你取下", "removed": "已取下"}
+             "reduce": "減少數量", "wait": "等補料", "hold": "停住等你取下", "removed": "已取下",
+             "cleared": "不是手，繼續"}
 
 
 def report_line(line: str) -> str:
@@ -47,6 +48,12 @@ class Words:
         if k == "held_item" and "hold" in q.get("options", []):
             return (f"手上的{self.item(q['color'])}，新的需求用不到。手臂不會放回粉盤：要照樣送出，"
                     f"還是停在這裡等你取下？（問題 {q['id']}）")
+        if k == "occluded":            # 12/04: a plush at the tray edge, read as a hand, kept the arm waiting
+            w = q.get("where") or {}
+            tray = {"pink": "粉盤", "beige": "米盤"}.get(w.get("tray"), "托盤")
+            at = f"約 ({round(w['xy'][0] * 1000)}, {round(w['xy'][1] * 1000)}) mm、高 {w.get('height_mm')} mm" if w else ""
+            return (f"{tray}上方一直有東西擋住（{at}），手臂停著等。是手的話請移開，手臂會自己繼續；"
+                    f"如果是倒下的玩偶或其他東西，按「不是手，繼續」。（問題 {q['id']}）")
         if k == "removal":
             return (f"手臂夾著{self.item(q['color'])}停住了，請從夾爪取下，取下後跟我說「取下了」。"
                     f"（問題 {q['id']}）")

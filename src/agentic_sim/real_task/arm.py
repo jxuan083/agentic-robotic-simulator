@@ -54,6 +54,8 @@ class FakeArm:
         self.where = "park"
         self.gripper = "open"
         self.log: list = []
+        self.over = None                # tests: something over the trays ({"tray", "xy", "height_mm"}): looks unclear
+        self.last_over = self.ignore_over = None
         self._paused = threading.Event()
         self._lock = threading.Lock()
 
@@ -95,7 +97,10 @@ class FakeArm:
         with self._lock:
             out = [{"color": b["color"], "tray": self._tray(b), "x": b["x"], "y": b["y"], "z_top": EDGE_M,
                     "yaw": b.get("yaw", 0.0)} for b in self.blocks]
-        return out, True, ""
+        o, ign = self.over, self.ignore_over
+        blocked = o is not None and not (ign and math.hypot(o["xy"][0] - ign["xy"][0], o["xy"][1] - ign["xy"][1]) < 0.04)
+        self.last_over = o
+        return out, not blocked, ("托盤上方有手或手臂" if blocked else "")
 
     def pick(self, block, phase=None):
         self._move("start", phase, "approach")

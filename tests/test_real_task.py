@@ -513,3 +513,53 @@ def test_an_order_or_a_look_during_an_idle_watch_look_goes_on_normally():
     ex.look_now()                                       # 看一下桌面 while the watch look is on: no error
     h.cmd_task_order(counts={"blue": 1}, mode="add")
     assert run_until(s, lambda: ex.state == "done" and ex.ledger.delivered == {"red": 1, "blue": 1}, timeout=30)
+
+
+def test_something_staying_over_a_tray_is_asked_about_and_the_arm_goes_on():
+    """12/04 evening: the plush at the beige tray's edge was not recognised and read as a hand over the tray; the arm
+    looked again every second for good. The same spot unclear four times asks the operator: moved away, the question
+    goes by itself; "not a hand" (cleared) and the looks see past that spot."""
+    from agentic_sim.chat.zh import Words
+    from agentic_sim.config import load
+    for answer in (True, False):
+        arm = FakeArm([{"color": "red", "x": 0.22, "y": 0.15}], seconds=0.01)
+        arm.over = {"tray": "beige", "xy": [0.192, -0.226], "height_mm": 73}
+        s = RealSession(arm, log=lambda *a: None)
+        h = RealHandler(s, fake=True)
+        h.cmd_task_order(counts={"red": 1}, mode="total")
+        ex = s.task.ex
+        assert run_until(s, lambda: ex.question is not None, timeout=60)
+        q = ex.question
+        assert q["kind"] == "occluded" and q["options"] == ["cleared"]
+        assert "不是手，繼續" in Words(load(ROOT / "configs/chat.yaml")["colors"]).question(q)
+        if answer:
+            h.cmd_task_answer(id=q["id"], choice="cleared")
+        else:
+            arm.over = None                             # moved away
+        assert run_until(s, lambda: ex.state == "done" and ex.ledger.delivered == {"red": 1}, timeout=60)
+        assert ("question_dropped" in kinds(s)) != answer
+
+
+def test_a_delivered_plush_a_look_misses_now_and_then_is_not_taken_for_gone():
+    """12/04 evening: one look missed the plush in the beige tray (its last frame only), the next matched; two park
+    looks without it in a row made it "taken away" and the order wanted it again. Counted per colour, a look that
+    misses it every other time never removes it."""
+    from agentic_sim.real_task.arm import FAKE_PLUSH_AT
+    arm = FakeArm([{"color": "plush", "x": FAKE_PLUSH_AT[0], "y": FAKE_PLUSH_AT[1], "yaw": 0.4}], seconds=0.01)
+    scan, n = arm.scan, [0]
+
+    def flaky():
+        blocks, clear, reason = scan()
+        if arm.where == "park" and any(b["color"] == "plush" and b["y"] < 0 for b in blocks):
+            n[0] += 1
+            if n[0] % 2:
+                blocks = [b for b in blocks if b["color"] != "plush"]
+        return blocks, clear, reason
+    arm.scan = flaky
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"plush": 1}, mode="total")
+    ex = s.task.ex
+    assert run_until(s, lambda: ex.state == "done")
+    assert run_until(s, lambda: n[0] >= 6, timeout=60)
+    assert "delivered_removed" not in kinds(s) and ex.ledger.delivered == {"plush": 1}

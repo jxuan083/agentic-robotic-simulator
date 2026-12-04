@@ -225,6 +225,11 @@ def quick_turn(text: str, st: dict, words, shown=None):
     if COUNT_SAID.search(text) or DIGIT.search(text) or ref_in(text) or len(said) > 1:
         return None                      # counts, positions, several colours: an order, the model reads it
     q = st.get("question")
+    if q and q.get("kind") == "occluded":     # 「不是手，繼續」「繼續」「好了」: the program answers, not the model
+        if CONTINUE.search(text) or "不是手" in text:
+            return {"intent": "answer", "items": [], "question_id": q["id"], "choice": "cleared",
+                    "substitute_color": None, "xy": None, "reply": ""}
+        return None
     if q:
         if q.get("kind") != "shortage" or shown != q["id"]:
             return None

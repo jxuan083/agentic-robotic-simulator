@@ -911,6 +911,17 @@ def test_an_order_spelled_out_clause_by_clause_keeps_the_counts_as_said():
     assert plan(I("order_total", [("red", 10)]), ST, W, 8, "我要十顆紅色").reply == "reject"
 
 
+def test_the_occluded_question_is_answered_by_the_program():
+    from agentic_sim.chat.intent import quick_turn
+    q = {"id": 5, "kind": "occluded", "options": ["cleared"], "where": {"tray": "beige", "xy": [0.19, -0.23]}}
+    st = dict(ST, question=q, state="waiting")
+    for text in ("不是手，繼續", "繼續", "好了"):
+        d = quick_turn(text, st, W, shown=5)
+        assert d["choice"] == "cleared" and d["question_id"] == 5
+        assert plan(d, st, W, 8, text).args == {"id": 5, "choice": "cleared"}
+    assert quick_turn("現在做到哪", st, W, shown=5) is None
+
+
 def test_guards_for_the_phrasings_the_q4_model_got_wrong_every_time():
     """11/30 finals semantic test (configs/chat/finals_utterances.yaml): misses repeated 2/2 are fixed in the program."""
     from agentic_sim.chat.intent import carry_pick_ref

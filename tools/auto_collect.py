@@ -161,10 +161,19 @@ def snapshot(read, cam, quads, frames=6, plushes=None, arm=None):
         toys.append(found)
     seen, toys = seen[3:], toys[3:]
     if plushes is not None:
-        for p in toys[-1]:
+        # 12/04 evening: the plush only from the last frame; a frame that missed it made a delivered plush "gone" from
+        # the beige tray. Now like the blocks: seen in at least half of the frames (each frame's nearest within 3 cm)
+        anchors = []
+        for t in toys:
+            for p in t:
+                if not any(math.hypot(a["x"] - p["x"], a["y"] - p["y"]) < 0.03 for a in anchors):
+                    anchors.append(p)
+        for p in anchors:
             same = [min(t, key=lambda q: math.hypot(q["x"] - p["x"], q["y"] - p["y"])) for t in toys if t]
-            same = [q for q in same if math.hypot(q["x"] - p["x"], q["y"] - p["y"]) < 0.015]
-            m = dict(p)
+            same = [q for q in same if math.hypot(q["x"] - p["x"], q["y"] - p["y"]) < 0.03]
+            if len(same) * 2 < len(toys):
+                continue
+            m = dict(same[-1])
             for k in ("x", "y", "z_top"):
                 m[k] = float(np.median([q[k] for q in same]))
             m["yaw"] = float(np.angle(np.exp(2j * np.array([q["yaw"] for q in same])).mean()) / 2) % math.pi

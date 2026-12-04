@@ -2,10 +2,10 @@
   "_note": "Finals plush toy (Shiba in an Enoden 305 tram, docs/plush.md). slot_beige_mm: where the program releases it in the beige tray, tray-local mm like configs/real_slots.json (origin: inner corner nearest the arm base on its right; +x forward, +y left). PROVISIONAL (11/28, from the tray geometry, not tried): in the corner nearest the base on the right, clear of P1-P4 (y >= 117 mm with their 15 mm half edge) and inside the safe grasp zone (mount ~ (215, -197) mm, r ~ 0.29 m). Check on 11/30 with the overlay (P0 drawn) and one programmed place. verify_mm: a plush seen back in the beige tray this close to P0 counts as delivered.",
   "slot_beige_mm": [
     55,
-    78
+    95
   ],
   "verify_mm": 70,
-  "_note_slot": "12/04 lab: at (55, 58) the released toy (~90 mm wide) went over the right rim once and landed 60 mm off P0 once (both counted not delivered). Moved 20 mm left (the toy's left side reaches P2 / P4's edge at y 117 by ~6 mm at its widest), verify 50 -> 70 mm. Farther forward is out of reach with the plush's carry height (IK: r <= ~285 mm).",
+  "_note_slot": "12/04 lab: at (55, 58) the released toy (~90 mm wide) went over the right rim once and landed 60 mm off P0 once (both counted not delivered). Moved 20 mm left (the toy's left side reaches P2 / P4's edge at y 117 by ~6 mm at its widest), verify 50 -> 70 mm. Farther forward is out of reach with the plush's carry height (IK: r <= ~285 mm). 12/04 evening: at (55, 78) it landed 35 mm right of P0, by the rim and cut by the image edge (not recognised, read as a hand over the tray): P0 (55, 95) with P1-P4 moved left (configs/real_slots.json).",
   "grasp": {
     "_note": "Program grasp of the plush (agentic_sim.real_plush.grasp_plan, MuJoCo-checked by tools/sim_plush_grasp.py --real-plan): from above across the dog's head, the opening direction radial (fixed finger on the base side, just outside the head; the moving jaw closes the head onto it). The parameters a refinement round may change (docs/grasp-refine.md): radial_mm / tangential_mm shift the grasp point (+ away from the base / + to the base's left), below_top_mm sets the grasp-centre height under the detected top, open_pct / close_pct the gripper. Initial values from MuJoCo (11/30, rigid head, yaws 0/60/120): the grasp holds for a grasp point -15..+5 mm radial and -7..+7 mm tangential off the plan, so radial_mm -5 centres that window; below_top_mm 15-35 all hold. Not yet tried on the arm.",
     "version": "p5",

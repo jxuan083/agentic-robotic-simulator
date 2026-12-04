@@ -56,6 +56,7 @@ PLUSH_UNSURE_PCT = 4.0  # plush: a gripper reading under held_pct + this is chec
 PLUSH_EMPTY_PCT = 1.2   # plush: a reading under close_pct + this closed on nothing (empty 8.3-8.7 %, a held toy 9.8+)
 
 
+IGNORE_OVER_M = 0.04  # a spot the operator called "not a hand": over-tray pixels this close to it do not block a look
 TRAY_MOVED_MM = 15     # a tray corner this far from TRAYS at the start: the task asks before it begins
 
 
@@ -129,6 +130,7 @@ class RealArm:
         self.park, self.channel = self.data["park"]["pose"], self.data["channel"]["command"]
         self.support = self.data["park_support"]
         self.quads = json.loads(Path(args.trays).read_text())["quads"]
+        self.last_over = self.ignore_over = None      # what blocked the last look; a spot to see past (scan)
         self.cam = camera_from_pose(args.pose)
         self.model = ArmModel.from_file(find_calibration(args.follower_id), ROOT)
         self.corr = make_corr(args.corr)
@@ -235,6 +237,11 @@ class RealArm:
                     raise
                 time.sleep(2.0)
         occluded = bool(info.get("occluded"))
+        self.last_over = info.get("over_where") if occluded else None
+        ign = self.ignore_over
+        if occluded and ign and self.last_over and math.hypot(self.last_over["xy"][0] - ign["xy"][0],
+                                                              self.last_over["xy"][1] - ign["xy"][1]) < IGNORE_OVER_M:
+            occluded = False        # the operator said this spot is not a hand (the executor's occluded question)
         k = float(info.get("depth_scale", 1.0))
         if abs(k - 1.0) > 0.03:   # the drift is corrected against the table; a large one is worth a look
             print(f"（D455 深度漂移 {(k - 1) * 100:+.1f}%，已依桌面校正；相機有沒有移動看 d455-restore 的標記比對）", flush=True)

@@ -3,19 +3,19 @@
   "beige": [
     [
       50,
-      190
+      205
     ],
     [
       50,
-      132
+      150
     ],
     [
       108,
-      190
+      205
     ],
     [
       108,
-      132
+      150
     ]
   ],
   "pink": [
@@ -31,5 +31,6 @@
       70,
       170
     ]
-  ]
+  ],
+  "_note_1204": "12/04 evening: beige P1-P4 left (y +15 / +18; first +25, but a yellow landed 14 mm past P1 against the left rim and a look missed it there) with the plush slot P0 (configs/real_plush.json): at P0 (55, 78) the plush still landed by the right rim, cut by the image edge, and was not recognised. IK checked with CORR 15,1.8,20 (all reach, r 191-265 mm). Before: [[50, 190], [50, 132], [108, 190], [108, 132]]"
 }

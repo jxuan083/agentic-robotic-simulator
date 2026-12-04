@@ -31,8 +31,12 @@ AWAY = np.array([9.0, 9.0, 0.0])   # obs position of a block that is in no tray 
 BACK_M = 0.025      # an unverified place's block seen this close to where it was taken: it never left (slipped back)
 LATE_M = 0.035      # ... seen this close to its slot in the beige tray by a later look: it did land
 WATCH_S = 3.0       # order done, arm at park: a quiet look this often, so blocks taken from the trays show in the order
-GONE_LOOKS = 2      # a delivered block missing from the beige tray in this many clear park looks in a row: taken away
+GONE_LOOKS = 3      # fewer of a delivered colour in the beige tray in this many clear park looks in a row: taken away
+                    # (12/04 evening, 2: a yellow against the rim and the plush, both still there, were sent again)
 PLUSH_HIDES_M = 0.08    # a delivered block this close to the plush in the beige tray may be hidden by it (not "gone")
+OCCLUDED_LOOKS = 4      # this many unclear looks in a row with the same thing over the trays: ask the operator
+OCCLUDED_SAME_M = 0.03  # ... "the same": its place this close (a hand moves; a fallen plush does not)
+OCCLUDED_RELOOK_S = 3.0  # with that question open, look again this often: moved away, the question goes by itself
 
 
 class CtrlStub:
@@ -88,12 +92,25 @@ class RealTaskExecutor(TaskExecutor):
         # beige tray in GONE_LOOKS clear looks from park is taken off the delivered count (and delivered again);
         # with the order done the arm keeps looking every WATCH_S from park (quiet: no progress line, no task_done)
         self.slot_of: dict = {}         # delivered block -> the slot it was placed into
-        self.missing_looks: dict = {}   # delivered block -> clear park looks in a row without it
+        self.missing_looks: dict = {}   # colour -> clear park looks in a row with fewer of it in the beige tray
         self.next_watch = None
+        # 12/04 evening: the plush stood at the beige tray's edge, cut by the image, not recognised; read as a hand
+        # over the tray, the arm looked again every second for good. Now the same spot unclear OCCLUDED_LOOKS times
+        # asks the operator (move it, or "not a hand": the arm then ignores that spot)
+        self.unclear_run: list = []
+        self.next_occluded_look = None
         self.waiting_operator = False
         self.hooks.append(self._standby_hook)
 
     def step(self, obs):
+        q = self.question
+        if q is not None and q["kind"] == "occluded" and self.skill is None:
+            from agentic_sim.task.camera import Observe
+            if self.next_occluded_look is None or self.t >= self.next_occluded_look:
+                self.next_occluded_look = self.t + OCCLUDED_RELOOK_S
+                state = self.state
+                self._start(Observe, purpose="standby", needed=list(self.ledger.needed()))
+                self.state = state
         if self.park_pending and self.skill is None and self.question is not None:
             from agentic_sim.task.skills import Home
             self.park_pending = False             # the planner waits on the open question: park it from here
@@ -210,8 +227,47 @@ class RealTaskExecutor(TaskExecutor):
             self.unverified.append({"block": b, "color": self.color(b), "slot": [float(v) for v in sk.params["xy"]],
                                     "pick_xy": self.pick_xy.get(b)})
 
+    def _track_unclear(self, clear: bool):
+        q = self.question
+        if clear:
+            self.unclear_run = []
+            if q is not None and q["kind"] == "occluded":     # moved away: the question goes by itself
+                self.emit("question_dropped", id=q["id"], reason="view_clear")
+                self.question = None
+                if self.state == "waiting":
+                    self.state = "running"
+            return
+        where = getattr(self.arm, "last_over", None)
+        if not where:
+            self.unclear_run = []
+            return
+        if self.unclear_run and np.hypot(where["xy"][0] - self.unclear_run[-1]["xy"][0],
+                                         where["xy"][1] - self.unclear_run[-1]["xy"][1]) > OCCLUDED_SAME_M:
+            self.unclear_run = []
+        self.unclear_run.append(where)
+        if len(self.unclear_run) >= OCCLUDED_LOOKS and q is None and self.holding is None:
+            x, y = (round(v * 1000) for v in where["xy"])
+            self.next_occluded_look = None
+            self._ask("occluded", f"Something has stayed over the {where.get('tray') or 'tray'} at ({x}, {y}) mm, "
+                      f"{where.get('height_mm')} mm high, for {len(self.unclear_run)} looks. Move it (the arm goes on "
+                      f"by itself), or say it is not a hand (cleared).", ("cleared",), where=where)
+
+    def _apply_answer(self, qid, choice, kw):
+        q = self.question
+        if q is not None and q["id"] == qid and q["kind"] == "occluded" and choice in q["options"]:
+            self.emit("answer", id=qid, choice=choice)
+            self.arm.ignore_over = q.get("where")     # that spot is not a hand: the next looks see past it
+            self.question, self.unclear_run = None, []
+            if self.state == "waiting":
+                self.state = "running"
+            self.observe_at = self.t
+            return
+        return super()._apply_answer(qid, choice, kw)
+
     def observe(self, reason: str, camera: dict | None = None) -> dict:
         clear = camera is not None and bool(camera.get("clear"))
+        if camera is not None:
+            self._track_unclear(clear)
         if clear and self.unverified:
             self._settle_unverified()
         if reason == "watch" and not clear:
@@ -222,25 +278,34 @@ class RealTaskExecutor(TaskExecutor):
         return o
 
     def _check_delivered_present(self):
+        """Per colour, not per tracker ID (12/04 evening: a look that missed the plush made its ID unseen, and a
+        detection matched to another ID would do the same): the delivered blocks of a colour minus those of that
+        colour seen in the beige tray (or hidden by the plush there) are missing; missing in GONE_LOOKS park looks in a
+        row, they are taken off the delivered count, those IDs first that the look did not see."""
         tr, led = self.tracker, self.ledger
         plush_xy = [tr.pos[b] for b in range(len(tr)) if tr.colors[b] == PLUSH and tr.tray[b] == "placement"]
-        for b, c in list(self.delivered_blocks.items()):
-            hidden = c != PLUSH and any(np.hypot(tr.pos[b][0] - p[0], tr.pos[b][1] - p[1]) < PLUSH_HIDES_M
-                                        for p in plush_xy)
-            if tr.tray[b] == "placement" or hidden:
-                self.missing_looks.pop(b, None)
+        for c in {col for col in self.delivered_blocks.values()}:
+            ours = [b for b, col in self.delivered_blocks.items() if col == c]
+            seen = sum(1 for b in range(len(tr)) if tr.colors[b] == c and tr.tray[b] == "placement")
+            hidden = 0 if c == PLUSH else sum(
+                1 for b in ours if tr.tray[b] != "placement" and any(
+                    np.hypot(tr.pos[b][0] - p[0], tr.pos[b][1] - p[1]) < PLUSH_HIDES_M for p in plush_xy))
+            missing = len(ours) - seen - hidden
+            if missing <= 0:
+                self.missing_looks.pop(c, None)
                 continue
-            self.missing_looks[b] = self.missing_looks.get(b, 0) + 1
-            if self.missing_looks[b] < GONE_LOOKS:
+            self.missing_looks[c] = self.missing_looks.get(c, 0) + 1
+            if self.missing_looks[c] < GONE_LOOKS:
                 continue
-            del self.delivered_blocks[b]
-            self.missing_looks.pop(b, None)
-            slot = self.slot_of.pop(b, None)
-            if slot is not None:
-                self.placed = [p for p in self.placed if np.hypot(p[0] - slot[0], p[1] - slot[1]) >= 0.02]
-            self._write(led.verified(c, -1, self.t, b))
-            self._asked_shortage = None     # none left to send again: the shortage question may come again
-            self.emit("delivered_removed", block=b, color=c, need=led.need(c))
+            self.missing_looks.pop(c, None)
+            for b in sorted(ours, key=lambda b: tr.tray[b] == "placement")[:missing]:
+                del self.delivered_blocks[b]
+                slot = self.slot_of.pop(b, None)
+                if slot is not None:
+                    self.placed = [p for p in self.placed if np.hypot(p[0] - slot[0], p[1] - slot[1]) >= 0.02]
+                self._write(led.verified(c, -1, self.t, b))
+                self._asked_shortage = None     # none left to send again: the shortage question may come again
+                self.emit("delivered_removed", block=b, color=c, need=led.need(c))
 
     def _plan(self):
         if (self.state == "done" and self.holding is None and not self.waiting_operator and self.arm.at_park()
