@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -34,6 +35,7 @@ import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 
 import sim_plush_grasp as G  # noqa: E402
+import sim_plush_states as S  # noqa: E402
 from agentic_sim import plush_sim_data as D  # noqa: E402
 from agentic_sim.config import load, v  # noqa: E402
 from agentic_sim.kinematics import So101Chain  # noqa: E402
@@ -69,6 +71,9 @@ class SimRig(G.Rig):
         self.gripper = self.m.body("gripper").id
         self.jaw_body = self.m.body("moving_jaw_so101_v1").id
         self.recording, self.frames, self.cams, self.marks, self.cond = False, [], None, None, None
+        self.state = layout.get("state", "sitting")
+        if self.state != "sitting":         # tilted / side: dropped in that resting state and settled first
+            S.put_down(self, self.state, layout["plush_yaw_deg"], layout["plush_xy"], layout.get("side_sign", 1))
         self.hold_steps(0.5)          # settle: plush and blocks come to rest, the arm holds the start pose
 
     def start_recording(self, cams):
@@ -127,6 +132,46 @@ def demonstrate(rig: SimRig, rng: np.random.Generator) -> dict:
             "contacts": held, "grasp_ee_mm": (ee * 1000).round(1).tolist(), "via_mm": (via * 1000).round(1).tolist()}
 
 
+def demonstrate_program(rig: SimRig, scene: dict, rng: np.random.Generator) -> dict:
+    """Tilted / side: the real program grasp (agentic_sim.real_plush.grasp_plan, configs/real_plush.json, through the
+    real detector on the rendered D455 view) as the teacher, with random pauses, speeds and approach offset like
+    demonstrate. Returns the same test result."""
+    plan, det = S.program_plan(rig, scene)
+    if plan is None:
+        return {"success": False, "error": "plush not detected"}
+    p0 = rig.plush_pose()[0].copy()
+    ee = np.array(plan["xyz"], float)
+    pan = rig.ctrl.pan
+    radial = math.atan2(ee[1] - pan[1], ee[0] - pan[0]) + rig.ctrl.p.finger_heading
+    yaw = (plan["yaw"] - radial + math.pi) % (2 * math.pi) - math.pi
+    above_z = max(plan["hover_z"], ee[2] + 0.03)
+    via = np.array([ee[0] + rng.uniform(-0.010, 0.010), ee[1] + rng.uniform(-0.010, 0.010),
+                    above_z + rng.uniform(0.0, 0.02)])
+    rig.wait(rng.uniform(0.1, 0.4))
+    rig.ctrl.state.gripper_goal = S.jaw_angle(plan["open_pct"])        # opens while moving
+    rig.move_to(via, yaw, speed=float(rng.uniform(0.05, 0.08)))
+    rig.move_to([ee[0], ee[1], above_z], yaw, speed=0.04)
+    while rig.ctrl.state.gripper_goal is not None:
+        rig.frame()
+    rig.move_to(ee, yaw, speed=float(rng.uniform(0.02, 0.035)))
+    rig.ctrl.state.gripper_goal = rig.ctrl.p.gripper_closed
+    while rig.ctrl.state.gripper_goal is not None:
+        rig.frame()
+    rig.wait(rng.uniform(0.2, 0.4))
+    rig.move_to([ee[0], ee[1], plan["lift_z"]], yaw, speed=float(rng.uniform(0.025, 0.035)))
+    rig.wait(rng.uniform(0.0, 0.2))
+    rig.recording = False
+    rel0 = rig.plush_in_gripper()
+    rig.hold_steps(G.HOLD_S)
+    lift = float(rig.plush_pose()[0][2] - p0[2])
+    slip = float(np.linalg.norm(rig.plush_in_gripper() - rel0))
+    held = rig.finger_contacts()
+    ok = lift >= D.LIFT_OK_M and slip < D.SLIP_OK_M and bool(held["moving"])
+    return {"success": ok, "lift_mm": round(lift * 1000, 1), "slip_mm": round(slip * 1000, 2), "contacts": held,
+            "seen": det["state"], "part": plan.get("part"), "grasp_ee_mm": (ee * 1000).round(1).tolist(),
+            "open_pct": round(float(plan["open_pct"]), 1), "via_mm": (via * 1000).round(1).tolist()}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scene", default=G.SCENE)
@@ -136,6 +181,8 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=1000, help="first attempt seed (attempt i uses seed + i)")
     ap.add_argument("--max-attempts", type=int, default=0, help="0: 2 x episodes")
     ap.add_argument("--video", action="store_true", help="show the recorded frames in a window")
+    ap.add_argument("--state", choices=D.STATES, default="sitting",
+                    help="resting state: sitting (the 11/28 head grasp) or tilted / side (the real program grasp p5)")
     a = ap.parse_args(argv)
     out = Path(a.out)
     if out.exists():
@@ -152,7 +199,7 @@ def main(argv=None) -> int:
         seed = a.seed + attempt
         attempt += 1
         rng = np.random.default_rng(seed)
-        layout = D.sample_layout(scene, rng)
+        layout = D.sample_layout(scene, rng, a.state)
         t0 = time.monotonic()
         rig = SimRig(scene, layout)
         cams = D.Cameras(rig.sc, D.scene_for(scene, layout)[0])
@@ -170,7 +217,7 @@ def main(argv=None) -> int:
                     cv2.waitKey(1)
             rig.frame = frame_and_show
         try:
-            result = demonstrate(rig, rng)
+            result = demonstrate(rig, rng) if a.state == "sitting" else demonstrate_program(rig, scene, rng)
         except RuntimeError as e:           # a target the controller refused
             result = {"success": False, "error": str(e)}
         cams.close()

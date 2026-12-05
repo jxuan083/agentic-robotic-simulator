@@ -46,6 +46,9 @@ from agentic_sim.server.client import RemoteError  # noqa: E402
 PAGE = os.path.join(ROOT, "tools", "chat_web", "index.html")
 LINK_ERRORS = (RemoteError, ConnectionError, OSError, TimeoutError)
 
+# message kinds also written to the conversation log (--chat-log): what was said and what the page answered
+KEPT = ("user", "lines", "tool", "question", "fatal")
+
 # quick replies for the open question: option -> what the user would say (sent through the model like typed text)
 QUICK = {"return": "放回去", "deliver": "照樣送出", "wait": "等補料", "reduce": "不用補了", "hold": "停住等我取下",
          "removed": "取下了", "cleared": "不是手，繼續"}
@@ -123,8 +126,10 @@ class WebChat:
     call(name) -> a callable call(cmd, **args) to the simulator server for that client name. Messages are appended to
     `log` (each with `seq`); pages read them from any seq on, so a reloaded page gets the whole conversation again."""
 
-    def __init__(self, call, llm, cfg: dict, backend: str = "mujoco"):
+    def __init__(self, call, llm, cfg: dict, backend: str = "mujoco", log_path: str | None = None):
         self.cfg, self.llm, self.backend = cfg, llm, backend
+        self.log_path = log_path       # what was said and shown, one JSON line each (None: not kept)
+        self.log_lock = threading.Lock()
         self.tools = tools_for(backend, cfg)
         self.control_lock = threading.Lock()     # page buttons and tools share the control link
         self.agent = ChatAgent(call("chat-web"), llm, cfg)
@@ -144,6 +149,17 @@ class WebChat:
         with self.cv:
             self.log.append({"seq": len(self.log), "kind": kind, **data})
             self.cv.notify_all()
+        if kind in KEPT:
+            self.keep({"seq": len(self.log) - 1, "kind": kind, **data})
+
+    def keep(self, rec: dict):
+        """Append one record to the conversation log with the wall clock: the user's words and the page's replies
+        were only on screen before (12/05: the evidence for the slides needed the exact words of a round)."""
+        if not self.log_path:
+            return
+        line = json.dumps({"wall": time.strftime("%Y-%m-%d %H:%M:%S"), **rec}, ensure_ascii=False, default=str)
+        with self.log_lock, open(self.log_path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
 
     def since(self, seq: int, wait: float = 15.0) -> list:
         with self.cv:
@@ -259,7 +275,10 @@ class WebChat:
 
     def _turn(self, text, shown):
         try:
-            self.lines(self.agent.handle(text, shown=shown), self.agent.q_shown)
+            replies = self.agent.handle(text, shown=shown)
+            if self.agent.transcript:   # the model's intent and the command it sent, next to the words
+                self.keep({"kind": "turn", "record": self.agent.transcript[-1]})
+            self.lines(replies, self.agent.q_shown)
             self.put_usage()
         except LINK_ERRORS as e:
             self.lines([f"錯誤：{e}"])
@@ -597,7 +616,11 @@ def start(a, cfg: dict, app_ref: dict, stop: threading.Event):
             colors = a.block_colors.split(",") if a.block_colors else None
             opts = {"block_colors": colors, "blocks": len(colors)} if colors else {}
             Link(a.backend, "chat-web-load")("load_experiment", name=a.experiment, options=opts)
-        app = WebChat(lambda name: Link(a.backend, name), llm, cfg, a.backend)
+        log_path = None
+        if a.chat_log:
+            os.makedirs(a.chat_log, exist_ok=True)
+            log_path = os.path.join(a.chat_log, f"chat-{a.backend}-{time.strftime('%y%m%d-%H%M%S')}.jsonl")
+        app = WebChat(lambda name: Link(a.backend, name), llm, cfg, a.backend, log_path)
         app.log = list(app_ref["boot"])          # keep the start-up messages and their seq numbers
         if a.load:
             app.lines([f"[系統] 已載入 {a.experiment}：{a.block_colors or '預設積木'}"])
@@ -616,6 +639,8 @@ def start(a, cfg: dict, app_ref: dict, stop: threading.Event):
     except LINK_ERRORS as e:
         boot.put("fatal", text=f"連不上模擬器（{a.backend}）：{e}")
         return
+    if log_path:
+        print(f"對話紀錄：{os.path.relpath(log_path, ROOT)}", flush=True)
     app.run_polling(stop)
 
 
@@ -635,6 +660,8 @@ def main(argv=None) -> int:
     ap.add_argument("--wrist-dev", default=None, help="real arm: the wrist camera (v4l2 device) for the page's 腕部相機 view")
     ap.add_argument("--wrist-wb", type=int, default=None,
                     help="fixed white balance (K) of the wrist camera; default auto (a fixed 4600 K turned the desk cyan)")
+    ap.add_argument("--chat-log", default="outputs/chat_log",
+                    help="directory for the conversation log (chat-<backend>-<time>.jsonl); empty to keep none")
     a = ap.parse_args(argv)
     os.chdir(ROOT)
     cfg = load(a.config)

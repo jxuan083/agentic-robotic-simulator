@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scripted park rounds: the program grasps, records the same episode format as the human demonstrations, places,
-and resets the trays itself (docs/real-dagger.md stages 2 and 5; the leader takeover is not wired yet: a failure stops
-the loop for the operator).
+and resets the trays itself (docs/real-dagger.md stages 2 and 5). After a failed grasp the operator can record a leader demonstration of the
+same target (m; --no-takeover turns it off).
 
   tools/lab_day.sh auto            # lerobot env; ROUNDS=<n> (default 5), SEED=<n>
 

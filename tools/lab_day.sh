@@ -23,7 +23,7 @@
 #     plush        plush toy demos (leader): start -> grasp the plush -> lift, c, program places it at beige P0;
 #                  target from the D455 depth; session outputs/<date>-plush (configs/real_plush.json: P0)
 #     auto         scripted rounds: program grasp recorded (start -> lift), program place, automatic tray reset
-#     wristcam     fix the wrist camera's white balance (WB, default 4600 K) and frame rate; once per day
+#     wristcam     wrist camera: auto white balance (WB=<K> fixes it) and a fixed frame rate; once per day
 #     datacheck    every 5 rounds: training selection and desk issues of the newest LAST (20) episodes
 #     try          park -> channel, then t = leader test grasps from the channel (reach check for the cards)
 #     cards        create today's card positions from the template (once) and show them
@@ -216,11 +216,16 @@ case "$step" in
         --session "outputs/$DATE-auto" --rounds "${ROUNDS:-5}" ${SEED:+--seed "$SEED"} ${POSE:+--pose "$POSE"} \
         ${CORR:+--corr "$CORR"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@" ;;
   wristcam)
-    # Fixed white balance and frame rate for the wrist camera: auto white balance turns the white desk cyan when
-    # the pink tray fills the view, and dynamic frame rate drops frames in dim light. Lost on replug: run each day.
+    # Wrist camera: auto white balance by default (any fixed 2800-6500 K turns the lab desk cyan and the pink tray
+    # white); WB=<K> fixes it for another light. Dynamic frame rate drops frames in dim light. Lost on replug.
     dev="${WRIST_DEV:-/dev/v4l/by-path/pci-0000:09:00.0-usb-0:1:1.0-video-index0}"
-    v4l2-ctl -d "$dev" -c white_balance_automatic=0
-    v4l2-ctl -d "$dev" -c white_balance_temperature="${WB:-4600}" -c exposure_dynamic_framerate=0
+    if [ -n "${WB:-}" ]; then
+      v4l2-ctl -d "$dev" -c white_balance_automatic=0
+      v4l2-ctl -d "$dev" -c white_balance_temperature="$WB"
+    else
+      v4l2-ctl -d "$dev" -c white_balance_automatic=1
+    fi
+    v4l2-ctl -d "$dev" -c exposure_dynamic_framerate=0
     v4l2-ctl -d "$dev" --list-ctrls | grep -E "white_balance|exposure_dynamic|auto_exposure" ;;
   datacheck)
     # Between collection blocks: would training take the newest episodes, and what to fix at the desk (read-only).
@@ -335,9 +340,9 @@ print(list(a.__path__)[0] + ":" + list(b.__path__)[0])' 2>/dev/null); then
     # Only the clicked window's area, never the whole desktop. Written as MKV while recording (a killed recorder
     # still leaves a playable file), remuxed to MP4 after Ctrl-C. Put the window where it stays (full screen) first.
     name="${1:-chat}"; disp="${DISPLAY:-:1}"; mkdir -p outputs/screen_video
-    out="outputs/screen_video/${DATE}_${name}_$(date +%H%M%S)"
-    say "click the window to record (chat page, already full screen); Ctrl-C stops and saves $out.mp4"
+    say "click the window to record (chat page, already full screen); Ctrl-C stops and saves outputs/screen_video/${DATE}_${name}_<time>.mp4"
     g="$(xwininfo -display "$disp")"
+    out="outputs/screen_video/${DATE}_${name}_$(date +%H%M%S)"   # named after the click: the file time is the video's 0:00
     x=$(awk '/Absolute upper-left X/{print $NF}' <<<"$g"); y=$(awk '/Absolute upper-left Y/{print $NF}' <<<"$g")
     w=$(awk '/^ *Width:/{print $NF}' <<<"$g"); h=$(awk '/^ *Height:/{print $NF}' <<<"$g")
     echo "recording ${w}x${h} at $x,$y -> $out.mkv"

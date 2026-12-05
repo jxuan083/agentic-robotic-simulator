@@ -44,23 +44,40 @@ LIFT_OK_M = 0.045                # success: risen at least this much ...
 SLIP_OK_M = 0.005                # ... and moved less than this in the gripper during the 1 s hold
 
 
-def sample_layout(scene: dict, rng: np.random.Generator) -> dict:
-    """Random plush pose and distractor blocks for one episode (positions in the mount frame, m / deg)."""
+STATES = ("sitting", "tilted", "side")
+REST_GAP_M = 0.020               # tilted / side: the toy lies wider than the sitting tram footprint the gap is taken on
+
+
+def sample_layout(scene: dict, rng: np.random.Generator, state: str = "sitting") -> dict:
+    """Random plush pose and distractor blocks for one episode (positions in the mount frame, m / deg).
+
+    state: the resting state the plush is put down in (tools/sim_plush_states.put_down: tilted leans on its cab end,
+    side lies rolled 90 deg either way). Sitting draws exactly the 11/28 layouts for the same seed; tilted turns the
+    yaw over the full circle (the lean has a direction), side picks the roll direction."""
+    if state not in STATES:
+        raise ValueError(f"state must be one of {STATES}")
     x0, y0 = (float(a) for a in v(scene["plush"]["pos"]))
     px, py = x0 + rng.uniform(*POS_RANGE_X), y0 + rng.uniform(*POS_RANGE_Y)
     yaw = float(rng.uniform(0.0, 180.0))
     slots = [tuple(float(a) for a in xy) for xy in v(scene["plush"]["block_xy"])]
     want = int(rng.integers(0, 4))
+    gap = BLOCK_GAP_M + (0.0 if state == "sitting" else REST_GAP_M)
     blocks = []
     for i in rng.permutation(len(slots)):
         if len(blocks) == want:
             break
         x, y = slots[i]
-        if gap_to_tram(x, y, px, py, math.radians(yaw)) >= BLOCK_GAP_M:
+        if gap_to_tram(x, y, px, py, math.radians(yaw)) >= gap:
             blocks.append({"xy": [x, y], "color": str(rng.choice(BLOCK_COLORS)),
                            "yaw_deg": float(rng.uniform(0.0, 90.0))})
     noise = rng.uniform(-START_NOISE_DEG, START_NOISE_DEG, 5)
-    return {"plush_xy": [px, py], "plush_yaw_deg": yaw, "blocks": blocks, "start_noise_deg": noise.tolist()}
+    out = {"plush_xy": [px, py], "plush_yaw_deg": yaw, "blocks": blocks, "start_noise_deg": noise.tolist()}
+    if state != "sitting":
+        out["state"] = state
+        if state == "tilted":
+            out["plush_yaw_deg"] = yaw + 180.0 * int(rng.integers(0, 2))
+        out["side_sign"] = int(rng.choice([-1, 1])) if state == "side" else 1
+    return out
 
 
 def gap_to_tram(x, y, px, py, yaw, edge=0.0295) -> float:
@@ -106,9 +123,12 @@ def plush_condition(sc, d) -> tuple:
     """(condition vector, plush dict): footprint centre (mount mm), tram yaw mod 180, top point for the marker."""
     b = sc.plush_body
     p, R = d.xpos[b], d.xmat[b].reshape(3, 3)
-    yaw = math.atan2(R[1, 0], R[0, 0]) % math.pi
+    axis = R[:, 0] if math.hypot(R[0, 0], R[1, 0]) >= 0.5 else R[:, 2]   # tilted on a tram end: the tram axis is
+    yaw = math.atan2(axis[1], axis[0]) % math.pi                         # near vertical, its up axis lies flat
     cond = [p[0] * 1000.0, p[1] * 1000.0, math.sin(2 * yaw), math.cos(2 * yaw)]
     top = p + R @ np.array([0.0, 0.0, P.TOTAL_HEIGHT])
+    if R[2, 2] < 0.9:        # not sitting: the marker on the highest plush geom, above the footprint centre
+        top = np.array([p[0], p[1], max(float(d.geom_xpos[g][2]) for g in sc.plush_geoms) + 0.02])
     return cond, {"x_mm": round(p[0] * 1000, 1), "y_mm": round(p[1] * 1000, 1),
                   "yaw_deg": round(math.degrees(yaw), 1), "yaw_fold": 2, "top": top.tolist()}
 

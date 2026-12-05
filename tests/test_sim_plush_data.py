@@ -35,6 +35,20 @@ def test_layouts_stay_in_the_documented_spread_and_clear_of_the_tram():
     assert counts == {0, 1, 2, 3}
     a, b = (D.sample_layout(scene, np.random.default_rng(7)) for _ in range(2))
     assert a == b
+    # tilted / side (12/05, ACT on the newer resting states): same spread, wider block gap, the lean / roll drawn;
+    # a sitting layout keeps its 11/28 draws (no state keys)
+    assert "state" not in a
+    for state in ("tilted", "side"):
+        lays = [D.sample_layout(scene, np.random.default_rng(seed), state) for seed in range(100)]
+        for lay in lays:
+            assert lay["state"] == state and lay["side_sign"] in (-1, 1)
+            for b in lay["blocks"]:
+                assert D.gap_to_tram(*b["xy"], *lay["plush_xy"], math.radians(lay["plush_yaw_deg"])) \
+                    >= D.BLOCK_GAP_M + D.REST_GAP_M
+        if state == "tilted":
+            assert max(l["plush_yaw_deg"] for l in lays) >= 180.0
+        else:
+            assert {l["side_sign"] for l in lays} == {-1, 1}
 
 
 def test_condition_is_the_plush_footprint_with_yaw_fold_2():
