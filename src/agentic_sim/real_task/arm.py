@@ -54,6 +54,8 @@ class FakeArm:
         self.where = "park"
         self.gripper = "open"
         self.log: list = []
+        self.over = None                # tests: something over the trays ({"tray", "xy", "height_mm"}): looks unclear
+        self.last_over = self.ignore_over = None
         self._paused = threading.Event()
         self._lock = threading.Lock()
 
@@ -95,7 +97,10 @@ class FakeArm:
         with self._lock:
             out = [{"color": b["color"], "tray": self._tray(b), "x": b["x"], "y": b["y"], "z_top": EDGE_M,
                     "yaw": b.get("yaw", 0.0)} for b in self.blocks]
-        return out, True, ""
+        o, ign = self.over, self.ignore_over
+        blocked = o is not None and not (ign and math.hypot(o["xy"][0] - ign["xy"][0], o["xy"][1] - ign["xy"][1]) < 0.04)
+        self.last_over = o
+        return out, not blocked, ("托盤上方有手或手臂" if blocked else "")
 
     def pick(self, block, phase=None):
         self._move("start", phase, "approach")
@@ -176,6 +181,16 @@ class FakeArm:
 
     def reachable(self, xy) -> bool:
         return math.hypot(xy[0] - self.pan_xy[0], xy[1] - self.pan_xy[1]) <= REACH_M
+
+    def layout(self) -> dict:
+        """The simulated table's trays, slots and reach for the chat page's map (same shape as RealArm.layout)."""
+        rect = lambda x0, x1, y0, y1: [[x1, y0], [x1, y1], [x0, y1], [x0, y0]]   # noqa: E731
+        # the registered outer sizes (pink 305 x 230, beige 365 x 265 mm), long side forward as in the lab (12/02)
+        return {"trays": {"pink": rect(0.110, 0.415, 0.020, 0.250), "beige": rect(0.130, 0.495, -0.285, -0.020)},
+                "slots": [{"name": f"P{i + 1}", "xy": list(s)} for i, s in enumerate(self.slots)]
+                + [{"name": "P0", "xy": list(self.plush_slot)}],
+                "zone": {"phi_deg": [-90.0, 90.0], "r_safe_m": [REACH_M, REACH_M], "r_min_m": 0.12},
+                "pan": list(self.pan_xy)}
 
     def close(self):
         pass

@@ -124,7 +124,9 @@ class RealObserve(RealSkill):
     def finish(self, value):
         blocks, clear, reason = value
         held = () if self.ctx.holding is None else (self.ctx.holding,)
-        matched = self.tracker.update(blocks, exclude=held)
+        # a delivered block's ID is not handed to a new detection elsewhere (associate() drops delivered IDs: a
+        # block in the pink tray would have been invisible)
+        matched = self.tracker.update(blocks, exclude=held, reserve=tuple(getattr(self.ctx, "delivered_blocks", ())))
         items = [{"block": b, "color": d["color"], "xy": [float(d["x"]), float(d["y"])],
                   "yaw": float(d.get("yaw", 0.0)), "fit": 1.0, "source": "d455"}
                  for b, d in matched if self.tracker.tray[b] == "storage"]
@@ -167,7 +169,12 @@ class RealPlace(RealSkill):
     (a block of that colour in the placement tray near the slot). Not cancellable once started."""
     name = "place"
     VERIFY_M = 0.04
-    PLUSH_VERIFY_M = 0.05       # configs/real_plush.json verify_mm
+
+    @staticmethod
+    def plush_verify_m() -> float:
+        """configs/real_plush.json verify_mm (12/04: it was a fixed 50 mm here and the file's value went unused)."""
+        from agentic_sim.real_plush import config
+        return float(config().get("verify_mm", 50)) / 1000
 
     def run(self):
         xy = self.params["xy"]
@@ -186,7 +193,7 @@ class RealPlace(RealSkill):
             self.holding = b                    # nothing moved: still holding (the arm raises at its lift)
             return self._finish("failed", value["error"])
         xy = self.params["xy"]
-        limit = self.PLUSH_VERIFY_M if self.tracker.colors[b] == "plush" else self.VERIFY_M
+        limit = self.plush_verify_m() if self.tracker.colors[b] == "plush" else self.VERIFY_M
         near = [d for d in value["blocks"] if d.get("tray") == "beige" and d["color"] == self.tracker.colors[b]
                 and ((d["x"] - xy[0]) ** 2 + (d["y"] - xy[1]) ** 2) ** .5 < limit]
         self.holding = None

@@ -46,9 +46,12 @@ from agentic_sim.server.client import RemoteError  # noqa: E402
 PAGE = os.path.join(ROOT, "tools", "chat_web", "index.html")
 LINK_ERRORS = (RemoteError, ConnectionError, OSError, TimeoutError)
 
+# message kinds also written to the conversation log (--chat-log): what was said and what the page answered
+KEPT = ("user", "lines", "tool", "question", "fatal")
+
 # quick replies for the open question: option -> what the user would say (sent through the model like typed text)
 QUICK = {"return": "放回去", "deliver": "照樣送出", "wait": "等補料", "reduce": "不用補了", "hold": "停住等我取下",
-         "removed": "取下了"}
+         "removed": "取下了", "cleared": "不是手，繼續"}
 
 
 # The page's tool list (「/」 in the input box, or the button left of it), like a coding agent's slash commands.
@@ -69,12 +72,6 @@ TOOLS = [
      "desc": "用鍵盤移動夾爪、張閉；結束時自動回停放位"},
     {"name": "pause", "label": "暫停手臂", "kind": "run", "desc": "手臂停在原處（和頂列按鈕相同）"},
     {"name": "resume", "label": "繼續手臂", "kind": "run", "desc": "暫停後接著做"},
-    {"name": "scene1", "label": "第一幕：兩藍一紅，紅色先放", "kind": "say", "text": "兩藍一紅，紅色先放",
-     "desc": "決賽題目：送紅、藍後待命；隊友拿走藍色後說「好了，繼續」，缺料時按「換成黃色」"},
-    {"name": "scene3a", "label": "第三幕：我要最左邊那顆藍色", "kind": "say", "text": "我要最左邊那顆藍色",
-     "needs": "pick_by_position", "desc": "同色指定：左右照桌面俯視圖"},
-    {"name": "scene3b", "label": "第三幕：再拿最遠那顆藍色", "kind": "say", "text": "再拿最遠那顆藍色",
-     "needs": "pick_by_position", "desc": "最遠＝俯視圖最上面"},
     {"name": "order", "label": "下單（方塊，程式夾取）", "kind": "insert", "text": "我要兩顆紅色、一顆藍色，藍色先放",
      "desc": "顏色和數量；可以說哪個先放"},
     {"name": "pick", "label": "指定哪一顆", "kind": "insert", "text": "我要最左邊那顆藍色", "needs": "pick_by_position",
@@ -89,7 +86,7 @@ TOOLS = [
 
 
 # typed phrases the program handles itself, before the model (the model cannot look or start over)
-ROUTE = [("reset", re.compile(r"重新開始|重下單|重來|從頭開始|清空(帳本|需求)")),
+ROUTE = [("reset", re.compile(r"重新開始|重下單|重新(下|訂)(訂)?單|重訂|新(的)?訂單|重來|從頭開始|清空(帳本|需求|訂單)")),
          ("look", re.compile(r"看(一下|一看|看)?(桌面|桌子|盤子|托盤|粉盤|米盤)|重新看|再看一次|重看|掃描|重掃|"
                              r"(米盤|粉盤|桌上|桌面|盤子|托盤|備料盤|放置盤).{0,3}(有什麼|有哪些|有幾|剩|還有)"))]
 
@@ -129,8 +126,10 @@ class WebChat:
     call(name) -> a callable call(cmd, **args) to the simulator server for that client name. Messages are appended to
     `log` (each with `seq`); pages read them from any seq on, so a reloaded page gets the whole conversation again."""
 
-    def __init__(self, call, llm, cfg: dict, backend: str = "mujoco"):
+    def __init__(self, call, llm, cfg: dict, backend: str = "mujoco", log_path: str | None = None):
         self.cfg, self.llm, self.backend = cfg, llm, backend
+        self.log_path = log_path       # what was said and shown, one JSON line each (None: not kept)
+        self.log_lock = threading.Lock()
         self.tools = tools_for(backend, cfg)
         self.control_lock = threading.Lock()     # page buttons and tools share the control link
         self.agent = ChatAgent(call("chat-web"), llm, cfg)
@@ -141,6 +140,8 @@ class WebChat:
         self.busy = False
         self.question = None          # (text, id, quick replies) shown in the question card
         self.scene = None             # storage blocks for the page's map (task state storage_blocks)
+        self.board = None             # the order board of 展示模式: per colour wanted / delivered, what the arm does now
+        self.layout = None            # the real arm: trays, slots, safe zone (to scale on the map)
         self.conn = True
 
     # ---- message log ------------------------------------------------------------------------------
@@ -148,6 +149,17 @@ class WebChat:
         with self.cv:
             self.log.append({"seq": len(self.log), "kind": kind, **data})
             self.cv.notify_all()
+        if kind in KEPT:
+            self.keep({"seq": len(self.log) - 1, "kind": kind, **data})
+
+    def keep(self, rec: dict):
+        """Append one record to the conversation log with the wall clock: the user's words and the page's replies
+        were only on screen before (12/05: the evidence for the slides needed the exact words of a round)."""
+        if not self.log_path:
+            return
+        line = json.dumps({"wall": time.strftime("%Y-%m-%d %H:%M:%S"), **rec}, ensure_ascii=False, default=str)
+        with self.log_lock, open(self.log_path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
 
     def since(self, seq: int, wait: float = 15.0) -> list:
         with self.cv:
@@ -164,6 +176,11 @@ class WebChat:
     def connect(self):
         """Report cursor first, then the question the task already waits on (its event is before the cursor)."""
         self.reporter.events_seen = self.reporter.call("task_events").get("next", 0)
+        if self.backend == "real":
+            try:
+                self.layout = self._control("layout")
+            except Exception:  # noqa: BLE001  (an older server: the map falls back to the blocks only)
+                self.layout = None
         shown = [f"[系統] {x}" for x in self.agent.show_open_question()]
         self.reporter.q_shown = self.agent.q_shown
         self.lines(shown, self.agent.q_shown if shown else ...)
@@ -182,25 +199,45 @@ class WebChat:
             sk = st.get("skill") or {}            # (an order's first look: keep the last map until it is done)
             scene = self._scene(st["storage_blocks"], st.get("pick_frame"), st.get("pan_xy"), st.get("placement"),
                                 sk.get("block") if sk.get("name") == "pick" else None, st.get("skipped_blocks"),
-                                st.get("slots"))
+                                st.get("slots"), st.get("placement_blocks"))
         if scene != self.scene:
             self.scene = scene
             self.put("scene", scene=scene)
+        board = self._board(st)
+        if board != self.board:
+            self.board = board
+            self.put("board", board=board)
         card = (self.reporter.words.question(qn), qn["id"], quick_replies(qn, self.reporter.words)) if qn else None
         if card != self.question:
             self.question = card
             self.put("question", text=card[0] if card else None, qid=card[1] if card else None,
                      quick=card[2] if card else [])
 
-    def _scene(self, blocks, frame, pan, placement, target=None, skipped=None, slots=None) -> dict:
+    def _board(self, st: dict) -> dict | None:
+        """The order at a glance (the page's 展示模式, 12/03: the judges watch the same screen): each colour wanted and
+        delivered, and what the arm does now. None before the first order."""
+        if not st.get("active"):
+            return None
+        w = self.reporter.words
+        led = st.get("ledger") or {}
+        target, got = led.get("target") or {}, led.get("delivered") or {}
+        rows = [{"color": c, "name": w.color(c), "n": int(n), "got": int(got.get(c, 0))} for c, n in target.items() if n]
+        rows += [{"color": c, "name": w.color(c), "n": 0, "got": int(n)} for c, n in got.items() if n and not target.get(c)]
+        sk = st.get("skill") or {}
+        return {"rows": rows, "state": st.get("state"), "done": bool(led.get("done")), "revision": led.get("revision"),
+                "skill": sk.get("name"), "purpose": sk.get("purpose"), "nth": sk.get("nth"),
+                "color": w.color(sk["color"]) if sk.get("color") else "", "question": bool(st.get("question"))}
+
+    def _scene(self, blocks, frame, pan, placement, target=None, skipped=None, slots=None, placed=None) -> dict:
         w = self.reporter.words
         blocks = list(blocks) + [dict(b, reachable=True, skipped=True) for b in skipped or []]
         slot_list = [dict(s, short=w.short(s["color"]) if s.get("color") not in (None, "placed") else "")
                      for s in slots or []]
         return {"blocks": blocks, "frame": frame, "pan": pan, "target": target, "slots": slot_list,
+                "layout": self.layout, "placed": list(placed or []),
                 "placement": {w.color(c): n for c, n in (placement or {}).items() if n},
-                "names": {c: w.color(c) for c in {b["color"] for b in blocks}},
-                "short": {c: w.short(c) for c in {b["color"] for b in blocks}}}
+                "names": {c: w.color(c) for c in {b["color"] for b in list(blocks) + list(placed or [])}},
+                "short": {c: w.short(c) for c in {b["color"] for b in list(blocks) + list(placed or [])}}}
 
     def run_polling(self, stop: threading.Event):
         while not stop.is_set():
@@ -238,7 +275,10 @@ class WebChat:
 
     def _turn(self, text, shown):
         try:
-            self.lines(self.agent.handle(text, shown=shown), self.agent.q_shown)
+            replies = self.agent.handle(text, shown=shown)
+            if self.agent.transcript:   # the model's intent and the command it sent, next to the words
+                self.keep({"kind": "turn", "record": self.agent.transcript[-1]})
+            self.lines(replies, self.agent.q_shown)
             self.put_usage()
         except LINK_ERRORS as e:
             self.lines([f"錯誤：{e}"])
@@ -301,7 +341,7 @@ class WebChat:
                 return ["[系統] D455 還在看，結果會更新在桌面俯視圖。"]
             if "storage_blocks" in r:
                 self.scene = self._scene(r["storage_blocks"], self.cfg.get("pick_frame"), r.get("pan_xy"),
-                                         r.get("placement"))
+                                         r.get("placement"), placed=r.get("placement_blocks"))
                 self.put("scene", scene=self.scene)
             seen = f"D455 剛看到：粉盤 {w.counts(r.get('storage'))}，米盤 {w.counts(r.get('placement'))}。"
             return [seen + ("" if r.get("clear", True) else f"（看不清：{r.get('reason')}）")]
@@ -320,9 +360,9 @@ class WebChat:
             self.question = None
             self.put("question", text=None, qid=None, quick=[])
             self.scene = self._scene(r.get("storage_blocks") or [], self.cfg.get("pick_frame"), r.get("pan_xy"),
-                                     r.get("placement"))
+                                     r.get("placement"), placed=r.get("placement_blocks"))
             self.put("scene", scene=self.scene)
-            return [f"[系統] 重新開始：帳本清空。D455 看到：粉盤 {w.counts(r.get('storage'))}，"
+            return [f"[系統] 重新開始：訂單清空。D455 看到：粉盤 {w.counts(r.get('storage'))}，"
                     f"米盤 {w.counts(r.get('placement'))}。可以下單了。"]
         if name == "jog":
             self._control("jog_start")
@@ -554,12 +594,33 @@ def start(a, cfg: dict, app_ref: dict, stop: threading.Event):
     except LLMError as e:
         boot.put("fatal", text=f"模型服務沒有回應：{e}\n先啟動模型服務（tools/lab.py 會自動啟動）")
         return
+    from agentic_sim.server.client import SimClient
+    waited = False
+    while True:     # 12/04: started before the task-server was up (its y), the page stopped at Connection refused
+        try:
+            probe = SimClient.for_backend(a.backend, name="chat-web-probe", timeout=10.0)
+            probe.connect()
+            probe.close()
+            break
+        except ConnectionRefusedError:
+            if not waited:
+                boot.put("status", text="等待模擬器／task-server 啟動（實機：在 task-server 按 y）…")
+                waited = True
+            if stop.wait(2.0):
+                return
+        except LINK_ERRORS as e:
+            boot.put("fatal", text=f"連不上模擬器（{a.backend}）：{e}")
+            return
     try:
         if a.load:
             colors = a.block_colors.split(",") if a.block_colors else None
             opts = {"block_colors": colors, "blocks": len(colors)} if colors else {}
             Link(a.backend, "chat-web-load")("load_experiment", name=a.experiment, options=opts)
-        app = WebChat(lambda name: Link(a.backend, name), llm, cfg, a.backend)
+        log_path = None
+        if a.chat_log:
+            os.makedirs(a.chat_log, exist_ok=True)
+            log_path = os.path.join(a.chat_log, f"chat-{a.backend}-{time.strftime('%y%m%d-%H%M%S')}.jsonl")
+        app = WebChat(lambda name: Link(a.backend, name), llm, cfg, a.backend, log_path)
         app.log = list(app_ref["boot"])          # keep the start-up messages and their seq numbers
         if a.load:
             app.lines([f"[系統] 已載入 {a.experiment}：{a.block_colors or '預設積木'}"])
@@ -578,6 +639,8 @@ def start(a, cfg: dict, app_ref: dict, stop: threading.Event):
     except LINK_ERRORS as e:
         boot.put("fatal", text=f"連不上模擬器（{a.backend}）：{e}")
         return
+    if log_path:
+        print(f"對話紀錄：{os.path.relpath(log_path, ROOT)}", flush=True)
     app.run_polling(stop)
 
 
@@ -597,9 +660,16 @@ def main(argv=None) -> int:
     ap.add_argument("--wrist-dev", default=None, help="real arm: the wrist camera (v4l2 device) for the page's 腕部相機 view")
     ap.add_argument("--wrist-wb", type=int, default=None,
                     help="fixed white balance (K) of the wrist camera; default auto (a fixed 4600 K turned the desk cyan)")
+    ap.add_argument("--chat-log", default="outputs/chat_log",
+                    help="directory for the conversation log (chat-<backend>-<time>.jsonl); empty to keep none")
     a = ap.parse_args(argv)
     os.chdir(ROOT)
     cfg = load(a.config)
+    if a.backend == "real":
+        # 12/04: the real executor is always no_return (a held block is delivered or held until taken off), so the
+        # model must know the hold / removed answers; free questions about the trays answered too (the finals
+        # semantic table, tools/chat_eval.py --finals)
+        cfg.update(no_return=True, free_chat=True)
     if a.base_url:
         cfg["llm"]["base_url"] = a.base_url
     if a.model:

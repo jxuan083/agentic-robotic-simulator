@@ -31,6 +31,7 @@ COMMANDS = {
     "shutdown": {},
     # real arm (tools/real_task_server.py): D455 look with no task, the operator done at standby, the simulated table
     "scan": {},
+    "layout": {},                                       # the real arm: trays, slots and safe zone for the chat map
     "task_continue": {"request_id": (str, False)},      # also from the chat (「好了，繼續」)
     # real arm: keyboard operation from the chat page (agentic_sim.real_task.jog); steps in whole mm / deg
     "jog_start": {}, "jog_end": {}, "jog_state": {},

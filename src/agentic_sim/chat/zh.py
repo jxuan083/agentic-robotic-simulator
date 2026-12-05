@@ -7,7 +7,8 @@ from agentic_sim.task.pick_ref import REF_ZH
 NUM = {0: "零", 1: "一", 2: "兩", 3: "三", 4: "四", 5: "五", 6: "六", 7: "七", 8: "八", 9: "九", 10: "十"}
 ORD = {**NUM, 2: "二"}   # ordinals: 第二顆, not 第兩顆
 CHOICE_ZH = {"return": "放回原位", "place_at": "放到指定位置", "deliver": "照樣送出", "substitute": "換成其他顏色",
-             "reduce": "減少數量", "wait": "等補料", "hold": "停住等你取下", "removed": "已取下"}
+             "reduce": "減少數量", "wait": "等補料", "hold": "停住等你取下", "removed": "已取下",
+             "cleared": "不是手，繼續"}
 
 
 def report_line(line: str) -> str:
@@ -47,6 +48,12 @@ class Words:
         if k == "held_item" and "hold" in q.get("options", []):
             return (f"手上的{self.item(q['color'])}，新的需求用不到。手臂不會放回粉盤：要照樣送出，"
                     f"還是停在這裡等你取下？（問題 {q['id']}）")
+        if k == "occluded":            # 12/04: a plush at the tray edge, read as a hand, kept the arm waiting
+            w = q.get("where") or {}
+            tray = {"pink": "粉盤", "beige": "米盤"}.get(w.get("tray"), "托盤")
+            at = f"約 ({round(w['xy'][0] * 1000)}, {round(w['xy'][1] * 1000)}) mm、高 {w.get('height_mm')} mm" if w else ""
+            return (f"{tray}上方一直有東西擋住（{at}），手臂停著等。是手的話請移開，手臂會自己繼續；"
+                    f"如果是倒下的玩偶或其他東西，按「不是手，繼續」。（問題 {q['id']}）")
         if k == "removal":
             return (f"手臂夾著{self.item(q['color'])}停住了，請從夾爪取下，取下後跟我說「取下了」。"
                     f"（問題 {q['id']}）")
@@ -73,10 +80,28 @@ class Words:
 
     def far(self, q: dict) -> str:
         """The real arm: blocks of a missing colour outside the safe grasp zone (not tried; 12/02)."""
-        far = q.get("out_of_reach") or {}
-        if not far:
-            return ""
-        return f"來源盤的{self.counts(far)}在夾不到的位置（橘色線外），移到線內再選等補料就會接著夾。"
+        far, missed = q.get("out_of_reach") or {}, q.get("missed") or {}
+        out = ""
+        if far:
+            out += f"來源盤的{self.counts(far)}在夾不到的位置（橘色線外），移到線內再選等補料就會接著夾。"
+        if missed:
+            out += f"來源盤的{self.counts(missed)}夾了兩次沒夾到，還在粉盤上；擺正後選等補料會再試。"
+        return out
+
+    @staticmethod
+    def failure(e: dict) -> str:
+        """A failed or unsure skill, said plainly."""
+        why = str(e.get("failure_reason") or "")
+        skill = e.get("skill")
+        if skill == "pick" and why == "missed":
+            return "沒夾到（夾爪是空的），重看後再試。"
+        if "IK" in why:
+            return "這個位置算不出手臂姿勢，換別顆。"
+        if skill == "observe" and ("Frame" in why or "frame" in why):
+            return "相機這次沒拿到畫面，再看一次。"
+        name = {"pick": "夾取", "place": "放置", "home": "回停放位", "observe": "看桌面", "hold": "等待取下"}.get(skill, skill)
+        state = "沒有完成" if e.get("status") == "failed" else "結果不確定"
+        return f"{name}{state}" + (f"（{why}）。" if why else "。")
 
     # ---- executor events -> reports (None = not reported in the chat) ---------------------------------
     def event(self, e: dict) -> str | None:
@@ -87,6 +112,13 @@ class Words:
             return self.question(e)
         if k == "observation_unclear":
             return f"看不清來源盤（{e.get('reason') or '視野受遮擋或身分不明'}），先繼續觀測，不提問。"
+        if k == "delivered_removed":     # 12/04: taken from the beige tray: the order shows it at once
+            return (f"米盤的{self.item(e['color'])}不見了（被拿走），已從送達數扣掉，"
+                    f"{'手臂會再補送。' if e.get('need') else '需求不受影響。'}")
+        if k == "late_verified":
+            return f"再看一次確認了：{self.item(e['color'])}有在米盤，算送達。"
+        if k == "not_delivered":
+            return f"{self.item(e['color'])}沒有送到（還在備料區），會再夾一次。"
         if k == "block_removed":
             return f"好，{self.item(e['color'])}已取下，手臂放開夾爪繼續。"
         if k == "question_dropped":
@@ -112,32 +144,35 @@ class Words:
         if k == "task_done":
             seen, led = e.get("placement") or {}, e["ledger"]["delivered"]
             unseen = {c: n - seen.get(c, 0) for c, n in led.items() if n > seen.get(c, 0)}
-            return (f"完成：放置盤有 {self.counts(seen)}，帳本核對過的交付是 {self.counts(led)}。"
+            return (f"完成：放置盤有 {self.counts(seen)}，確認送達 {self.counts(led)}。"
                     + (f"相機在米盤沒看到：{self.counts(unseen)}（被拿走了，或認不出來）。" if unseen else ""))
         if k == "order_rejected":
             return f"異常：需求沒有套用，帳本維持原樣（{e.get('reason', '')}）。"
         if k == "answer_rejected":
-            return f"異常：回答沒有被接受（{e.get('reason', '')}）。"
+            return "⚠ 這個回答沒有被接受，請從上方問題的選項選一個。"
         if k == "uncertain":
-            return f"異常：{self.item(e['color'])}的結果無法確認（{e.get('reason', '')}）。"
+            return f"[進度] ⚠ {self.item(e['color'])}放好了沒有，相機確認不了（{e.get('reason', '')}）。"
         if k == "dropped":
-            return "異常：搬運中積木掉落。"
+            return "[進度] ⚠ 搬運中積木掉了，重看後再處理。"
         if k == "pick_rejected":
             more = f"另外還有 {e['reachable_left']} 顆夾得到。" if e.get("reachable_left") else ""
             return (f"{REF_ZH.get(e.get('ref'), '')}那顆{self.item(e['color'])}在手臂範圍外，夾不到，"
                     f"已從需求拿掉這一顆。{more}")
         if k == "block_skipped":
-            return (f"這顆{self.item(e['color'])}夾了 {e.get('attempts')} 次沒夾到，先跳過、改夾其他同色的。"
-                    f"它還在粉盤上（俯視圖標成橘框）；擺正後說「看一下桌面」或「好了，繼續」，會再試它。")
-        if k == "skill_done":
-            return f"異常：{e['skill']} 動作{'失敗' if e['status'] == 'failed' else '結果不確定'}（{e.get('failure_reason', '')}）。"
+            return (f"[進度] ⚠ {self.item(e['color'])}夾了 {e.get('attempts')} 次都沒夾到，先跳過、改夾別顆"
+                    f"（它還在粉盤，俯視圖橘框；擺正後說「看一下桌面」會再試）。")
+        if k == "skill_done":      # 12/02: one short line in the motion timeline instead of 「異常：pick 動作失敗（missed）」
+            return "[進度] ⚠ " + self.failure(e)
         return None
 
     # ---- skill progress (what the arm starts doing now; shown with the [進度] prefix) ------------------------
     def progress(self, e: dict) -> str | None:
         """skill_start -> one line about the motion that starts now (fixed templates; None = not shown)."""
         if e.get("kind") == "pick_target":
-            return f"找到{REF_ZH.get(e.get('ref'), '')}那顆{self.item(e['color'])}，準備夾取…"
+            where = REF_ZH.get(e.get("ref"), "")
+            if e.get("instead_of") is not None:
+                return f"{where}那顆{self.item(e['color'])}在手臂範圍外，改夾範圍內{where}那顆，準備夾取…"
+            return f"找到{where}那顆{self.item(e['color'])}，準備夾取…"
         if e.get("kind") != "skill_start":
             return None
         sk, why, c = e.get("skill"), e.get("purpose"), e.get("color")
@@ -152,6 +187,8 @@ class Words:
             return {"return": f"把{zc}放回原位…", "place_at": f"把{zc}放到指定位置…",
                     "deliver_extra": f"照你的意思，把{zc}送進放置盤…"}.get(why, f"把{zc}放進放置盤…")
         if sk == "observe":
+            if why == "watch":           # the idle look every few seconds after the order is done: not shown
+                return None
             return "正在觀察備料盤，確認還有哪些積木…"
         if sk == "hold":
             return f"先拿著{zc}，等你決定…"
@@ -170,16 +207,15 @@ class Words:
         if not st.get("active"):
             return "目前沒有任務。可以直接說要什麼，例如「我要三顆紅色」。"
         led = st["ledger"]
-        parts = [f"需求（第 {led['revision']} 版）：{self.counts(led['target'])}",
-                 f"已核對交付：{self.counts(led['delivered'])}"]
+        parts = [f"訂單 {self.counts(led['target'])}", f"已送達 {self.counts(led['delivered'])}"]
         if led.get("need"):
-            parts.append(f"還要：{self.counts(led['need'])}")
+            parts.append(f"還差 {self.counts(led['need'])}")
         if led.get("over"):
-            parts.append(f"多交待取回：{self.counts(led['over'])}")
+            parts.append(f"多送的要夾回 {self.counts(led['over'])}")
         h = st.get("holding")
-        parts.append(f"手上：{self.color(h['color'])}" if h else "手上：沒有")
-        state = {"running": "進行中", "waiting": "等待中", "done": "已完成", "idle": "待命"}.get(st.get("state"), "")
-        text = "；".join(parts) + f"。狀態：{state}。"
+        if h:
+            parts.append(f"手上拿著{self.color(h['color'])}")
+        text = "；".join(parts) + ("。已完成。" if st.get("state") == "done" else "。")
         if st.get("waiting_operator"):
             text += " 手臂在停放位待命，處理完請說「好了，繼續」。"
         if st.get("question"):

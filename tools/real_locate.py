@@ -63,7 +63,8 @@ def main(argv=None):
     parser.add_argument("--outer", action="store_true", help="with --save-trays: corners on the trays' outer rim")
     parser.add_argument("--pose", type=Path, help="with --save-trays: D455 pose JSON, to print the tray sizes in mm")
     args = parser.parse_args(argv)
-    args.out.mkdir(parents=True, exist_ok=False)
+    # an empty folder is what a failed run left (e.g. a tray on the image border): reuse it, never overwrite a result
+    args.out.mkdir(parents=True, exist_ok=args.out.is_dir() and not any(args.out.iterdir()))
     if args.image:
         image = cv2.imread(str(args.image))
         if image is None:

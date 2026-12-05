@@ -2,12 +2,13 @@
   "_note": "Finals plush toy (Shiba in an Enoden 305 tram, docs/plush.md). slot_beige_mm: where the program releases it in the beige tray, tray-local mm like configs/real_slots.json (origin: inner corner nearest the arm base on its right; +x forward, +y left). PROVISIONAL (11/28, from the tray geometry, not tried): in the corner nearest the base on the right, clear of P1-P4 (y >= 117 mm with their 15 mm half edge) and inside the safe grasp zone (mount ~ (215, -197) mm, r ~ 0.29 m). Check on 11/30 with the overlay (P0 drawn) and one programmed place. verify_mm: a plush seen back in the beige tray this close to P0 counts as delivered.",
   "slot_beige_mm": [
     55,
-    58
+    95
   ],
-  "verify_mm": 50,
+  "verify_mm": 70,
+  "_note_slot": "12/04 lab: at (55, 58) the released toy (~90 mm wide) went over the right rim once and landed 60 mm off P0 once (both counted not delivered). Moved 20 mm left (the toy's left side reaches P2 / P4's edge at y 117 by ~6 mm at its widest), verify 50 -> 70 mm. Farther forward is out of reach with the plush's carry height (IK: r <= ~285 mm). 12/04 evening: at (55, 78) it landed 35 mm right of P0, by the rim and cut by the image edge (not recognised, read as a hand over the tray): P0 (55, 95) with P1-P4 moved left (configs/real_slots.json).",
   "grasp": {
     "_note": "Program grasp of the plush (agentic_sim.real_plush.grasp_plan, MuJoCo-checked by tools/sim_plush_grasp.py --real-plan): from above across the dog's head, the opening direction radial (fixed finger on the base side, just outside the head; the moving jaw closes the head onto it). The parameters a refinement round may change (docs/grasp-refine.md): radial_mm / tangential_mm shift the grasp point (+ away from the base / + to the base's left), below_top_mm sets the grasp-centre height under the detected top, open_pct / close_pct the gripper. Initial values from MuJoCo (11/30, rigid head, yaws 0/60/120): the grasp holds for a grasp point -15..+5 mm radial and -7..+7 mm tangential off the plan, so radial_mm -5 centres that window; below_top_mm 15-35 all hold. Not yet tried on the arm.",
-    "version": "p2",
+    "version": "p5",
     "head_radius_mm": 26.0,
     "fixed_clear_mm": 4.0,
     "below_top_mm": 25.0,
@@ -24,26 +25,30 @@
         "radial_mm": -5.0,
         "tangential_mm": 0.0,
         "below_top_mm": 23.0,
-        "open_pct": 45.0
+        "open_pct": 50.0
       },
       "tilted": {
-        "radial_mm": -2.5,
-        "tangential_mm": -7.0,
-        "below_top_mm": 12.0,
+        "radial_mm": 0.0,
+        "tangential_mm": 0.0,
+        "below_top_mm": 26.0,
         "open_pct": 37.0,
         "part_size_mm": [
           60.0,
           50.0
         ],
         "open_across": "short",
-        "open_margin_mm": 10.0
+        "open_margin_mm": 16.0,
+        "lean_grip": "band",
+        "lean_back_mm": 0.0,
+        "lean_half_mm": 25.0,
+        "lift_mm": 80.0
       },
       "side": {
         "radial_mm": -4.0,
         "tangential_mm": 0.0,
         "side_z_mm": {
           "dog": 36.0,
-          "tram": 48.0
+          "tram": 44.0
         },
         "side_near_margin_mm": -1000.0,
         "open_pct": 37.0,
@@ -58,7 +63,8 @@
           ]
         },
         "open_across": "short",
-        "lift_mm": 80.0
+        "lift_mm": 80.0,
+        "open_margin_mm": 14.0
       }
     },
     "_note_held": "held_pct 12 -> 10 (12/01 p1b): a soft plush held at 11.9 % (squeezed; demonstrations 13-25 %) read as a miss; an empty close reads 8.6-8.7 %.",
@@ -89,6 +95,9 @@
       ]
     ],
     "open_margin_mm": 6.0,
-    "_note_p2": "p2 (12/02, from the 12/01 MuJoCo study of the three resting states, tools/sim_plush_states.py; sim p2 vs p1: sitting 18/19 vs 16/19, tilted 15/17 vs 2/23, side 30/30 vs 3/30): sitting opens 45 % (37 % cleared the head by 1 mm), radial -5; tilted closes across the short side of the tram end, the opening from the part size; side always takes the tram across its short side and lifts 80 mm. The real plush is soft: if the side tram grasp fails, set side_near_margin_mm back to 25 (the demonstrations' nearer part) and keep the short-side opening. p1 values: git history of this file."
+    "_note_p2": "p2 (12/02, from the 12/01 MuJoCo study of the three resting states, tools/sim_plush_states.py; sim p2 vs p1: sitting 18/19 vs 16/19, tilted 15/17 vs 2/23, side 30/30 vs 3/30): sitting opens 45 % (37 % cleared the head by 1 mm), radial -5; tilted closes across the short side of the tram end, the opening from the part size; side always takes the tram across its short side and lifts 80 mm. The real plush is soft: if the side tram grasp fails, set side_near_margin_mm back to 25 (the demonstrations' nearer part) and keep the short-side opening. p1 values: git history of this file.",
+    "_note_p3": "p3 (12/03, MuJoCo, tools/sim_plush_study.py; no arm yet): 600 randomized cases (pose family with a continuous angle, any yaw, anywhere in the reachable pink tray, rolling friction for the soft toy, D455-like depth, camera pose and arm errors), p2 and 8 grid configurations each on the same settled scene; then 396 unseen cases (seed 777), p2 vs p3 paired: sitting 71 -> 72 %, tilted 34 -> 49 %, side 64 -> 81 %, all 54 -> 67 %. Changes: tilted (12/02 real 1/4, the jaw ~90 deg off: the top outline of the leaning tram reads near square on the D455, 12/01 7/7, so top_yaw is a grid direction) takes its direction from the footprint centre -> top (lean_grip across: over the tram's width, its side walls stay vertical), 18 mm under the top, lifted 80 mm (gripped at its top end the toy swings from leaning to hanging; 60 mm: 33 %, 80: 47 % on the tuning cases); side always takes the tram (tram 72 %, nearer part 45 %, dog 18 % over the grid), 56 mm over the table, radial -4, open margin 14; sitting radial -5, opens 50 %. The sim is a rigid toy: a soft one gives way under a finger and reads 6-15 mm lower; measure on the arm (grasp-refine B2) before using it.",
+    "_note_p4": "p4 (12/04, MuJoCo, tools/sim_plush_study.py --family tilt_up; tilted only, sitting and side as p3): the 12/03 real p3 tilted 0/3 (sitting 4/4, side 4/4). Every real tilted pose is the dog up, the toy tipped back part way about the tram's long axis (head down does not stay put); the D455 centre -> top was 8-14 mm, too short for the lean direction, and the jaw closed along the toy. lean_grip band: the jaws open along the green window band (tram_axis), across the top. 400 tuning cases x 12 grid configurations, then 204 unseen tipped-back cases (seed 4204), paired: p3 116 -> p4 147 (+53 / -22); the same parameters with the p3 direction 126. Changes: band direction, 26 mm under the top (18), radial 0 (-2.5), tangential 0 (-7), half width 25 (30). A tram leaning head down is worse with it (225 cases: p3 97, p4 42). Rigid model: measure on the arm (grasp-refine B2). p3 values: git history of this file.",
+    "_note_p5": "p5 (12/04 lab, measured on the arm): side tram 44 mm over the table (p4: 56, ~4 mm under the 58-63 mm top of the soft toy lying on its side). Lab trials with the full wrist turn (exact yaw): p4 side 1/4 (three empty closes); side tram at 44 mm 5/6 (openings -89..+82 deg off radial); sitting 6/8, tilted 6/6. Holds on the side still read only 10-13 % (sitting 17-21 %): the D455 lift check decides those."
   }
 }

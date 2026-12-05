@@ -96,6 +96,32 @@ def test_plush_grasp_goes_over_the_head_down_lifts_and_puts_back(tmp_path):
     assert driver.target["gripper"] >= plan["open_pct"] - 1e-6 and m.ee(driver.target)[2] > plan["xyz"][2] + 0.02
 
 
+def test_plush_grasp_turns_the_wrist_to_the_planned_opening_even_past_45_degrees(tmp_path):
+    """12/04: the plush plan went through the block IK, which squares the fingers within 45 deg of radial, so a tram
+    lying along the radial (opening 80-90 deg off radial) was gripped along its length."""
+    import math
+    from auto_collect import Episodes
+    from agentic_sim.real_place import Placer, make_corr
+    from agentic_sim.real_route import Driver
+    from agentic_sim.real_route_fake import CHANNEL, FakeClock, FakeFollower, ScriptedTerminal
+
+    clock = FakeClock()
+    driver = Driver(FakeFollower(clock, start=CHANNEL, torque=True), ScriptedTerminal(clock), tmp_path / "p", hz=60,
+                    clock=clock, wait=clock.sleep, drive_leader=False)
+    driver.target = dict(CHANNEL)
+    m = model()
+    sent = []
+    driver.on_send = lambda cmd, actual: sent.append(dict(cmd))
+    eps = Episodes(driver, Placer(driver, m, make_corr("0,0,0")), np.random.default_rng(0))
+    xyz = [0.22, 0.17, 0.055]
+    yaw = m.radial(xyz) + math.radians(80)
+    plan = {"xyz": xyz, "yaw": yaw, "hover_z": 0.105, "lift_z": 0.135, "open_pct": 45.0, "close_pct": 8.0}
+    assert eps.grasp_plush(plan)[1] is None
+    low = min(sent, key=lambda c: m.ee(c)[2])
+    squared = m.hover(xyz, yaw, low, 4.0)[0]          # the block IK: the fingers 10 deg the other side of radial
+    assert abs(low["wrist_roll"] - squared["wrist_roll"]) > 80
+
+
 def test_operator_like_grasp_is_one_smooth_motion_off_centre_and_closes_like_the_operator(tmp_path):
     from auto_collect import STYLE_CLOSE_PCT, Episodes, low_z
     from agentic_sim.real_place import Placer, make_corr

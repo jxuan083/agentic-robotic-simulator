@@ -126,6 +126,19 @@ button { font: inherit; cursor: pointer; }
 .map .sw.skip { border: 2px dashed #f76b15; }
 .map .sw.ring { background: transparent; border: 2px solid var(--progress); border-radius: 50%; }
 .map .arm { fill: var(--surface-2); stroke: var(--muted); }
+.map .zone { fill: color-mix(in srgb, #f76b15 5%, transparent); stroke: none; }
+.map .zone-edge { fill: none; stroke: #f76b15; stroke-width: 1.4; stroke-dasharray: 5 4; opacity: .75; }
+.map .tray.pink { fill: #f4bfd2; stroke: #e48aae; stroke-width: 1.2; }
+.map .floor.pink { fill: #f9d7e3; }
+.map .tray.beige { fill: #e6d8bd; stroke: #c9b48a; stroke-width: 1.2; }
+.map .floor.beige { fill: #f2e9d7; }
+.map .slot { fill: none; stroke: #b59d6b; stroke-width: 1; stroke-dasharray: 3 2.5; opacity: .8; }
+.map .slot-t { fill: #a08a5c; font-size: 9px; opacity: .8; }
+.map .blk { filter: drop-shadow(0 1px 1.2px rgba(0, 0, 0, .28)); }
+.map .blk.far { opacity: .38; }
+.map .blk.far rect, .map .blk.far circle { stroke: #555; stroke-width: 1; stroke-dasharray: 3 2; }
+.map .blk.skip rect { stroke: #f76b15; stroke-width: 2.4; stroke-dasharray: 3 2; }
+.map .dir { font-size: 10.5px; }
 .map .tray { fill: color-mix(in srgb, #f0a5c0 22%, transparent); stroke: #e48aae; }
 .map .lbl { fill: var(--muted); font-size: 11px; }
 .map .blk-t { font-size: 10px; font-weight: 700; pointer-events: none; }
@@ -152,6 +165,37 @@ main { flex: 1; overflow-y: auto; padding: 8px 16px 16px; scroll-behavior: smoot
 .progress.live .pulse { background: var(--progress); opacity: 1; animation: pulse 1.2s ease-in-out infinite; }
 /* 12/02: a run of motion lines is one group; only the latest shows, the earlier ones fold under it (click to open) */
 .pgroup { margin: 3px 0 3px 4px; animation: rise .18s ease-out; }
+.progress.warn { color: #c2410c; }
+.progress.warn .pulse { background: #f76b15; border-radius: 2px; transform: rotate(45deg); opacity: 1; animation: none; }
+.progress.warn.live span { background: none; color: #c2410c; animation: none; }
+.row.notice { margin: 2px 0 2px 4px; }
+.note { display: inline-flex; gap: 7px; align-items: baseline; font-size: 13px; color: var(--muted); line-height: 1.5; max-width: 92%; }
+.note i { font-style: normal; flex: none; width: 1.1em; text-align: center; }
+.row.notice.warn .note { color: #c2410c; }
+.row.notice.done .note { color: var(--progress); font-weight: 600; background: color-mix(in srgb, var(--progress) 9%, transparent);
+  padding: 4px 10px; border-radius: 8px; }
+@media (prefers-color-scheme: dark) { .progress.warn, .progress.warn.live span, .row.notice.warn .note { color: #fb923c; } }
+/* a wide screen (full screen, a projector): use the width, larger text, a larger map and wrist view */
+@media (min-width: 1400px) {
+  body { font-size: 19px; }
+  .app { max-width: none; padding: 0 20px; }
+  header h1 { font-size: 21px; } .status { font-size: 14px; }
+  .hbtn { width: 40px; height: 40px; } .hbtn svg { width: 20px; height: 20px; }
+  .side { width: clamp(380px, 30vw, 620px); }
+  .side .map svg { max-height: 50vh; }
+  .side .wrist-view { max-height: 36vh; }
+  .bubble { padding: 10px 15px; }
+  .progress { font-size: 17px; } .note { font-size: 16px; }
+  .pgroup .plist .progress { font-size: 15px; }
+  .row.qref .bubble { font-size: 16px; }
+  .map summary .t, .wrist-head .t { font-size: 16px; }
+  .map summary .place, .wrist-head .sub { font-size: 14px; }
+  .map .legend { font-size: 13.5px; }
+  .question .text { font-size: 20px; }
+  .chip { font-size: 15.5px; }
+  textarea { font-size: 19px; }
+  .hint { font-size: 14px; }
+}
 .pgroup .progress { margin: 0; animation: none; }
 .pgroup .phead { cursor: pointer; border-radius: 6px; padding: 1px 4px 1px 0; }
 .pgroup .phead:hover { background: var(--surface-2); }
@@ -253,13 +297,6 @@ body:not(.devinfo) .usage { display: none !important; }
 .row.qref .bubble { cursor: pointer; padding: 5px 12px; font-size: 13.5px; }
 .row.qref .bubble .full { display: none; }
 .row.qref.open .bubble .full { display: block; margin-top: 4px; }
-/* 展示模式 (projector): larger text, developer and tool bits hidden */
-body.show { font-size: 18px; }
-body.show header h1 { font-size: 21px; }
-body.show .under, body.show #toolbtn, body.show .map .legend { display: none; }
-body.show .progress { font-size: 16px; }
-body.show .question .text { font-size: 19px; }
-body.show .app { max-width: none; }
 .hint { color: var(--muted); font-size: 12px; flex: 1; }
 .usage { color: var(--muted); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .usage b { font-weight: 600; }
@@ -267,6 +304,66 @@ body.show .app { max-width: none; }
   vertical-align: middle; margin: 0 4px; overflow: hidden; }
 .usage .bar i { display: block; height: 100%; background: var(--progress); }
 .usage .bar i.high { background: var(--error); }
+
+/* 展示模式 (12/03: one external screen; 12/04: the chat column 2 pt smaller; the judges read it from a few metres, the operator types on it): every text
+   about 1.4x the wide-screen size, the map and wrist view wider, the order board on top, developer bits hidden.
+   Placed last so it wins over the wide-screen sizes above (it used to be 18 px against their 19 px). */
+.board { display: none; margin: 0 16px 10px; padding: 12px 16px 14px; border-radius: 12px; background: var(--surface);
+  border: 1px solid var(--border); }
+.board .bhead { display: flex; align-items: baseline; gap: 12px; }
+.board .bhead .t { font-weight: 650; font-size: calc(22px - 2pt); }
+.board .clock { margin-left: auto; font-size: calc(30px - 2pt); font-weight: 700; font-variant-numeric: tabular-nums; }
+.board .brows { display: flex; flex-wrap: wrap; gap: 10px 14px; margin: 10px 0; }
+.board .bc { display: inline-flex; align-items: center; gap: 10px; padding: 6px 14px; border-radius: 10px;
+  background: var(--surface-2); font-size: calc(26px - 2pt); }
+.board .bc i { width: 26px; height: 26px; border-radius: 5px; flex: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
+.board .bc b { font-size: calc(32px - 2pt); font-variant-numeric: tabular-nums; }
+.board .bc.ok { background: color-mix(in srgb, var(--progress) 15%, transparent); }
+.board .bc.ok b::after { content: " ✓"; color: var(--progress); }
+.board .bc.extra { opacity: .7; }
+.board .bnow { display: flex; align-items: center; gap: 12px; font-size: calc(32px - 2pt); font-weight: 700; color: var(--progress); }
+.board .bnow .pulse { width: 14px; height: 14px; border-radius: 50%; background: currentColor; flex: none;
+  animation: pulse 1.2s ease-in-out infinite; }
+.board .bnow.ask { color: var(--q-text); }
+.board .bnow.wait { color: #c2410c; }
+.board .bnow.done .pulse { animation: none; }
+.row.seen .short { display: none; }
+body.show { font-size: calc(26px - 2pt); }
+body.show .app { max-width: none; padding: 0 24px; }
+body.show header h1 { font-size: 30px; }
+body.show .status { font-size: 18px; }
+body.show .hbtn { width: 48px; height: 48px; }
+body.show .hbtn svg { width: 24px; height: 24px; }
+body.show .side { width: clamp(420px, 44vw, 900px); }
+/* the right column is the table: the map, the wrist view under it (12/03: side by side it was too small); the order
+   board sits on top of the chat column */
+body.show .side .map svg { max-height: 62vh; }
+body.show .side:has(.wrist:not([hidden])) .map svg { max-height: 42vh; }
+body.show .side .wrist-view { max-height: 37vh; margin-inline: auto; }
+body.show .map .lbl { font-size: 14px; }
+body.show .map .slot-t { font-size: 11px; }
+body.show .board:not([hidden]) { display: block; }
+body.show .bubble { padding: 12px 18px; max-width: 92%; }
+body.show .progress, body.show .note { font-size: calc(24px - 2pt); }
+body.show .pgroup .more { display: none; }
+body.show .pgroup .plist .progress { font-size: calc(20px - 2pt); }
+body.show .row.qref .bubble, body.show .row.toolrun .bubble { font-size: calc(22px - 2pt); }
+body.show .row.seen .full { display: none; }
+body.show .row.seen .short { display: inline; }
+body.show .row.seen .bubble { color: var(--muted); }
+body.show .thinking { font-size: calc(22px - 2pt); }
+body.show .question { padding: 16px 20px; }
+body.show .question .label { font-size: calc(18px - 2pt); }
+body.show .question .text { font-size: calc(30px - 2pt); }
+body.show .chip { font-size: calc(24px - 2pt); padding: 8px 20px; }
+body.show .map summary .t, body.show .wrist-head .t { font-size: 22px; }
+body.show .map summary .place, body.show .wrist-head .sub { font-size: 20px; }
+body.show .map .legend { display: none; }
+body.show textarea { font-size: calc(26px - 2pt); max-height: 160px; }
+body.show .icon { width: 52px; height: 52px; }
+body.show .icon svg { width: 24px; height: 24px; }
+body.show .hint { font-size: calc(18px - 2pt); }
+body.show .usage, body.show .usage-toggle { display: none !important; }
 
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes drop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
@@ -296,6 +393,11 @@ body.show .app { max-width: none; }
 
   <div class="body">
   <div class="chat">
+  <section class="board" id="board" hidden>
+    <div class="bhead"><span class="t">訂單</span><span class="clock" id="bclock">0:00</span></div>
+    <div class="brows" id="brows"></div>
+    <div class="bnow" id="bnow"><i class="pulse"></i><span></span></div>
+  </section>
   <section class="question" id="question" hidden>
     <div class="label">待回答</div>
     <div class="text" id="qtext"></div>
@@ -307,9 +409,9 @@ body.show .app { max-width: none; }
     <div class="empty" id="empty">
       <p>直接說要什麼，例如：</p>
       <div class="quick">
-        <button class="chip example">兩藍一紅，紅色先放</button>
+        <button class="chip example">我要兩顆藍色、一顆紅色</button>
         <button class="chip example">我要最左邊那顆藍色</button>
-        <button class="chip example">再拿最遠那顆藍色</button>
+        <button class="chip example">看一下桌面</button>
         <button class="chip example">現在做到哪？</button>
       </div>
     </div>
@@ -375,6 +477,7 @@ body.show .app { max-width: none; }
 const $ = (id) => document.getElementById(id);
 const log = $("log"), input = $("input"), sendBtn = $("send"), micBtn = $("mic"), hint = $("hint");
 let ready = false, busy = false, thinkingEl = null, liveProgress = null;
+let okStatus = "";             // the last status before a link drop: shown again when the link is back
 
 // ---- answer binding (same rule as agentic_sim.chat.display_binding) ------------------------------------------
 // onScreen: the question id the page shows now. bound: the id shown when the input box went from empty to non-empty.
@@ -409,9 +512,10 @@ function addProgress(text) {
   const prev = head.querySelector(".progress");
   if (prev) { prev.classList.remove("live"); list.appendChild(prev); }
   const el = document.createElement("div");
-  el.className = "progress live";
+  const warn = text.startsWith("⚠");
+  el.className = "progress live" + (warn ? " warn" : "");
   el.innerHTML = '<i class="pulse"></i><span></span>';
-  el.querySelector("span").textContent = text;
+  el.querySelector("span").textContent = warn ? text.replace(/^⚠\s*/, "") : text;
   const n = list.children.length;
   if (n) {
     const more = document.createElement("span");
@@ -437,6 +541,35 @@ function addRow(kind, text) {
     const b = document.createElement("div");
     b.className = "bubble";
     b.textContent = kind === "system" ? text.replace(/^\[系統\]\s*/, "") : text;
+    if (kind === "system") {          // 12/02: short notices instead of a yellow card for every report
+      const t = text.replace(/^\[系統\]\s*/, "");
+      const v = /^需求已生效/.test(t) ? ["order", "📋"] : /^計時/.test(t) ? ["time", "⏱"] :
+        /^完成/.test(t) ? ["done", "✓"] : /^(異常|⚠)/.test(t) ? ["warn", "⚠"] : null;
+      if (v) {
+        row.className = `row notice ${v[0]}`;
+        b.className = "note";
+        b.innerHTML = '<i></i><span></span>';
+        b.querySelector("i").textContent = v[1];
+        b.querySelector("span").textContent = v[0] === "order" ? "需求：" + t.slice(t.indexOf("：") + 1)
+          : t.replace(/^(計時|完成|異常)[：:]\s*/, v[0] === "done" ? "完成：" : "").replace(/^⚠\s*/, "");
+        row.appendChild(b);
+        log.insertBefore(row, thinkingEl);
+        scroll(stick);
+        return;
+      }
+    }
+    const seen = kind !== "user" && text.replace(/^\[系統\]\s*/, "").match(/^D455 (?:剛)?看到：(.*)$/);
+    if (seen) {              // 展示模式: one short line instead of every colour (the map shows them)
+      const sum = (part) => (part || "").match(/\d+/g)?.reduce((a, n) => a + Number(n), 0) || 0;
+      const store = seen[1].match(/粉盤\s*([^，。]*)/), placed = seen[1].match(/米盤\s*([^，。]*)/);
+      row.classList.add("seen");
+      b.textContent = "";
+      const full = document.createElement("span"), short = document.createElement("span");
+      full.className = "full"; full.textContent = text.replace(/^\[系統\]\s*/, "");
+      short.className = "short";
+      short.textContent = `👁 看了桌面：備料 ${store ? sum(store[1]) : "?"} 顆・米盤 ${placed ? sum(placed[1]) : "?"} 顆`;
+      b.append(full, short);
+    }
     const qm = kind !== "user" && text.match(/（問題 (\d+)）\s*$/);
     if (qm) {                // the card above holds the question: the log keeps one line, click for the full text
       row.classList.add("qref");
@@ -508,7 +641,7 @@ function setStatus(text, state) {
 // ---- server messages ------------------------------------------------------------------------------------
 function handle(m) {
   switch (m.kind) {
-    case "status": setStatus(m.text, ready ? "ok" : ""); break;
+    case "status": okStatus = m.text; setStatus(m.text, ready ? "ok" : ""); break;
     case "fatal": setStatus("無法啟動", "bad"); addRow("error", m.text); break;
     case "ready":
       ready = true; input.disabled = false; micBtn.disabled = false; $("toolbtn").disabled = false; setBusy(false); input.focus();
@@ -516,7 +649,7 @@ function handle(m) {
       setStatus($("status").textContent, "ok");
       break;
     case "conn":
-      if (!m.ok) setStatus("模擬器連線中斷，重試中…", "bad"); else setStatus($("status").textContent, "ok");
+      if (!m.ok) setStatus("模擬器連線中斷，重試中…", "bad"); else setStatus(okStatus || "已連線", "ok");
       break;
     case "user": addRow("user", m.text); break;
     case "tool": addToolRow(m.name, m.label); break;
@@ -527,6 +660,7 @@ function handle(m) {
     case "question": showQuestion(m.text, m.qid, m.quick); break;
     case "idle": setBusy(false); break;
     case "scene": drawMap(m.scene); break;
+    case "board": drawBoard(m.board); break;
     case "paused": $("pause").disabled = m.paused; $("resume").disabled = !m.paused; break;
     case "usage": showUsage(m); break;
     case "jog": if (m.active) openJog(); break;
@@ -566,6 +700,7 @@ function svgEl(tag, attrs, text) {
 }
 function drawMap(scene) {
   const box = $("map"), svg = $("mapsvg");
+  if (scene && scene.layout && scene.layout.trays) return drawTable(scene);
   if (!scene || !scene.blocks.length) { box.hidden = true; return; }
   const f = scene.frame || { up: [1, 0], left: [0, 1] }, pan = scene.pan || [0, 0];
   const scr = (xy) => { const d = [xy[0] - pan[0], xy[1] - pan[1]];      // metres right of / below the arm on screen
@@ -631,6 +766,153 @@ function drawMap(scene) {
     }
     sl.hidden = false; $("mapplace").hidden = true;
   } else { sl.hidden = true; $("mapplace").hidden = false; }
+  box.hidden = false;
+}
+
+// The real arm (12/02): the table to scale from the rig's own geometry — both trays where the D455 framed them, the
+// beige slots, the safe grasp zone, the blocks at their 3 cm size where the last look saw them.
+function drawTable(scene) {
+  const box = $("map"), svg = $("mapsvg"), L = scene.layout;
+  const f = scene.frame || { up: [1, 0], left: [0, 1] }, pan = L.pan || scene.pan || [0, 0];
+  const scr = (xy) => { const d = [xy[0] - pan[0], xy[1] - pan[1]];      // metres right of / below the arm on screen
+    return [-(d[0] * f.left[0] + d[1] * f.left[1]), -(d[0] * f.up[0] + d[1] * f.up[1])]; };
+  const trays = Object.entries(L.trays).map(([name, q]) => ({ name, s: q.map(scr) }));
+  const blocks = (scene.blocks || []).map((b) => ({ ...b, s: scr(b.xy) }));
+  const placed = (scene.placed || []).map((b) => ({ ...b, s: scr(b.xy) }));
+  const slots = (L.slots || []).map((x) => ({ ...x, s: scr(x.xy) }));
+  const all = [[0, 0], ...trays.flatMap((t) => t.s)];     // the view: the trays and the arm only, never the blocks
+  const x0 = Math.min(...all.map((p) => p[0])) - 0.03, x1 = Math.max(...all.map((p) => p[0])) + 0.03;
+  const y0 = Math.min(...all.map((p) => p[1])) - 0.035, y1 = Math.max(...all.map((p) => p[1])) + 0.045;
+  const W = 360, k = W / (x1 - x0), H = Math.round((y1 - y0) * k);
+  const P = (s) => [(s[0] - x0) * k, (s[1] - y0) * k];
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = "";
+  const pts = (arr) => arr.map((p) => P(p).map((v) => v.toFixed(1)).join(",")).join(" ");
+  // the safe grasp zone: between r_min and r_safe(phi) about the base origin (agentic finals_reach.in_zone)
+  const Z = L.zone;
+  if (Z && Z.phi_deg && Z.phi_deg.length) {
+    const lo = Z.phi_deg[0], hi = Z.phi_deg[Z.phi_deg.length - 1], n = 72, outer = [], inner = [];
+    const interp = (phi) => { const xs = Z.phi_deg, ys = Z.r_safe_m;
+      if (phi <= xs[0]) return ys[0];
+      for (let i = 1; i < xs.length; i++) if (phi <= xs[i]) return ys[i - 1] + (ys[i] - ys[i - 1]) * (phi - xs[i - 1]) / (xs[i] - xs[i - 1]);
+      return ys[ys.length - 1]; };
+    for (let i = 0; i <= n; i++) {
+      const phi = lo + (hi - lo) * i / n, a = phi * Math.PI / 180, r = interp(phi);
+      outer.push(scr([r * Math.cos(a), r * Math.sin(a)]));
+      inner.unshift(scr([Z.r_min_m * Math.cos(a), Z.r_min_m * Math.sin(a)]));
+    }
+    svg.appendChild(svgEl("polygon", { class: "zone", points: pts([...outer, ...inner]) }));
+    svg.appendChild(svgEl("polyline", { class: "zone-edge", points: pts(outer) }));
+  }
+  // trays: a rounded outline (the rim) and the floor inside it
+  const round = (q, rad) => {          // a polygon path with rounded corners (rad px)
+    const v = q.map(P), m = v.length;
+    let d = "";
+    for (let i = 0; i < m; i++) {
+      const a = v[(i + m - 1) % m], b = v[i], c = v[(i + 1) % m];
+      const u = (p, q2, t) => { const L2 = Math.hypot(q2[0] - p[0], q2[1] - p[1]) || 1; return [p[0] + (q2[0] - p[0]) * t / L2, p[1] + (q2[1] - p[1]) * t / L2]; };
+      const p1 = u(b, a, rad), p2 = u(b, c, rad);
+      d += (i ? "L" : "M") + p1.map((x) => x.toFixed(1)).join(",") + "Q" + b.map((x) => x.toFixed(1)).join(",") + " " + p2.map((x) => x.toFixed(1)).join(",");
+    }
+    return d + "Z";
+  };
+  const NAME = { pink: "粉盤", beige: "米盤" };
+  for (const t of trays) {
+    const c = t.s.reduce((a, p) => [a[0] + p[0] / t.s.length, a[1] + p[1] / t.s.length], [0, 0]);
+    const floor = t.s.map((p) => [c[0] + (p[0] - c[0]) * 0.86, c[1] + (p[1] - c[1]) * 0.86]);
+    svg.appendChild(svgEl("path", { class: `tray ${t.name}`, d: round(t.s, 0.035 * k) }));
+    svg.appendChild(svgEl("path", { class: `floor ${t.name}`, d: round(floor, 0.025 * k) }));
+    const top = P([c[0], Math.min(...t.s.map((p) => p[1]))]);
+    svg.appendChild(svgEl("text", { class: "lbl", x: top[0], y: top[1] - 5, "text-anchor": "middle" }, NAME[t.name] || t.name));
+  }
+  // beige slots P1-P4 (and the plush slot): faint marks where the program places
+  for (const x of slots) {
+    const [cx, cy] = P(x.s), h = 0.019 * k;
+    if (x.name === "P0") svg.appendChild(svgEl("circle", { class: "slot", cx, cy, r: 0.03 * k }));
+    else svg.appendChild(svgEl("rect", { class: "slot", x: cx - h, y: cy - h, width: 2 * h, height: 2 * h, rx: 3 }));
+    svg.appendChild(svgEl("text", { class: "slot-t", x: cx, y: cy + 3.5, "text-anchor": "middle" }, x.name === "P0" ? "犬" : x.name.slice(1)));
+  }
+  // the arm base, the direction words
+  const A = P([0, 0]), ar = Math.max(10, 0.04 * k);
+  svg.appendChild(svgEl("circle", { class: "arm", cx: A[0], cy: A[1], r: ar }));
+  svg.appendChild(svgEl("text", { class: "lbl", x: A[0], y: A[1] + 4, "text-anchor": "middle" }, "手臂"));
+  svg.appendChild(svgEl("text", { class: "lbl dir", x: W - 6, y: 13, "text-anchor": "end" }, "↑ 遠"));
+  svg.appendChild(svgEl("text", { class: "lbl dir", x: 6, y: 13 }, "← 左"));
+  // blocks: 3 cm squares (the plush a circle) where they were seen
+  const half = Math.max(7, 0.015 * k);
+  const draw = (p, inTray) => {
+    const [cx, cy] = P(p.s), col = SWATCH[p.color] || "#999", tgt = inTray && p.block === scene.target;
+    if (tgt) svg.appendChild(svgEl("line", { class: "reach", x1: A[0], y1: A[1], x2: cx, y2: cy }));
+    const g = svgEl("g", { class: "blk" + (inTray && !p.reachable ? " far" : "") + (p.skipped ? " skip" : "") });
+    const shape = p.color === "plush"
+      ? svgEl("circle", { cx, cy, r: 0.03 * k, fill: col })
+      : svgEl("rect", { x: cx - half, y: cy - half, width: 2 * half, height: 2 * half, rx: 3, fill: col });
+    g.appendChild(shape);
+    const short = (scene.short || {})[p.color] || "";
+    const label = p.color === "plush" ? "犬" : short;
+    g.appendChild(svgEl("text", { class: "blk-t", x: cx, y: cy + (label.length > 1 ? 3 : 3.5), "text-anchor": "middle",
+      "font-size": label.length > 1 ? half * 0.66 : half * 1.05,
+      fill: LIGHT.has(p.color) ? "#222" : "#fff" }, label));
+    const dist = Math.hypot(p.xy[0] - pan[0], p.xy[1] - pan[1]);
+    g.appendChild(svgEl("title", {}, `${(scene.names || {})[p.color] || p.color}：離手臂 ${(dist * 100).toFixed(0)} cm` +
+      (inTray ? (p.reachable ? "" : "，在橘色範圍外，夾不到") + (p.skipped ? "，夾空 2 次先跳過" : "") : "，已放進米盤")));
+    svg.appendChild(g);
+    if (tgt) svg.appendChild(svgEl("circle", { class: "target", cx, cy, r: half * 1.8 }));
+  };
+  placed.forEach((p) => draw(p, false));
+  blocks.forEach((p) => draw(p, true));
+  const n = placed.filter((p) => p.color !== "plush").length, ns = slots.filter((x) => x.name !== "P0").length;
+  $("mapplace").innerHTML = ns ? `米盤 <b>${n}</b>／${ns} 格` : "";
+  $("mapplace").hidden = false; $("slots").hidden = true;
+  box.hidden = false;
+}
+
+// ---- order board (展示模式): each colour wanted / delivered, what the arm does now, the round's clock -------------
+let bStart = null, bStop = null, bRev = 0;
+function clockText() {
+  if (bStart === null) return "0:00";
+  const s = Math.max(0, Math.round(((bStop ?? Date.now()) - bStart) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+setInterval(() => { if (!$("board").hidden) $("bclock").textContent = clockText(); }, 500);
+function boardNow(b) {
+  if (b.done) return ["done", "完成"];
+  if (b.question) return ["ask", "等你回答（上方問題）"];
+  const c = b.color || "";
+  switch (b.skill) {
+    case "pick": {         // the n-th of this colour = delivered + 1 (a retry after a slip keeps its number; nth counted it)
+      const row = b.rows.find((r) => r.name === c), n = row ? row.got + 1 : 0;
+      return ["run", b.purpose === "retrieve" ? `夾回多的${c}` : `夾取${c}` + (n ? `（第 ${n} 顆）` : ""), n];
+    }
+    case "place": return ["run", b.purpose === "deliver" || b.purpose === "deliver_extra" ? `放進米盤：${c}` : `放回備料盤：${c}`];
+    case "observe": return ["run", "看桌面"];
+    case "home": return ["run", "回停放位"];
+    case "hold": return ["ask", `拿著${c}，等你決定`];
+  }
+  return b.state === "waiting" ? ["wait", "等補料"] : ["run", "準備中"];
+}
+function drawBoard(b) {
+  const box = $("board");
+  if (!b) { box.hidden = true; bStart = bStop = null; bRev = 0; return; }
+  const rev = b.revision || 0;
+  if (bStart === null || rev < bRev || (bStop !== null && !b.done)) { bStart = Date.now(); bStop = null; }  // a new round
+  bRev = rev;
+  if (b.done && bStop === null) bStop = Date.now();
+  const rows = $("brows");
+  rows.innerHTML = "";
+  for (const r of b.rows) {
+    const el = document.createElement("span");
+    el.className = "bc" + (r.n && r.got >= r.n ? " ok" : "") + (r.n ? "" : " extra");
+    el.innerHTML = "<i></i><span></span><b></b>";
+    el.querySelector("i").style.background = SWATCH[r.color] || "#999";
+    el.querySelector("span").textContent = r.name;
+    el.querySelector("b").textContent = r.n ? `${r.got}/${r.n}` : `+${r.got}`;
+    rows.appendChild(el);
+  }
+  const [cls, text] = boardNow(b);
+  $("bnow").className = "bnow " + cls;
+  $("bnow").querySelector("span").textContent = text;
+  $("bclock").textContent = clockText();
   box.hidden = false;
 }
 

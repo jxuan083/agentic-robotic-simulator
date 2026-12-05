@@ -97,64 +97,103 @@ class StateRig(Rig):
 
     def __init__(self, state, yaw, spot, side_sign=1, scene_path=SCENE):
         super().__init__(scene_path)
-        m, d, sc = self.m, self.d, self.sc
-        q = sc.plush_qpos
-        R = start_rotation(state, yaw, side_sign)
-        quat = np.zeros(4)
-        mujoco.mju_mat2Quat(quat, R.ravel())
-        floor = float(d.qpos[q + 2]) - 0.0005           # the tray floor the scene put it on
-        d.qpos[q:q + 3] = [spot[0], spot[1], 0.3]
-        d.qpos[q + 3:q + 7] = quat
-        d.qvel[sc.plush_qvel:sc.plush_qvel + 6] = 0
-        mujoco.mj_forward(m, d)
-        low = plush_points(m, d, sc.plush_body)[:, 2].min()
-        d.qpos[q + 2] += floor + 0.002 - low
-        mujoco.mj_forward(m, d)
-        self.hold_steps(2.0)                             # settle
-        self.floor = floor
-        cam_cfg = load(scene_path)["sensor_cameras"]["global"]
-        self.cam_t = np.array(v(cam_cfg["pos"]), float)
-        self.cam_R = np.array(v(cam_cfg["rot"]), float)
-        cid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_CAMERA, "global_cam")
-        m.cam_fovy[cid] = math.degrees(2 * math.atan(240 / FY))
-        m.cam_pos[cid] = self.cam_t
-        cq = np.zeros(4)
-        mujoco.mju_mat2Quat(cq, np.column_stack([self.cam_R[:, 0], -self.cam_R[:, 1], -self.cam_R[:, 2]]).ravel())
-        m.cam_quat[cid] = cq
-        self.cam_id = cid
-        self.camera = Camera({"fx": FY, "fy": FY, "cx": 319.5, "cy": 239.5}, self.cam_R, self.cam_t)
-
-    def robot_geoms(self):
-        base = self.m.body("base").id
-
-        def under(b):
-            while b > 0:
-                if b == base:
-                    return True
-                b = self.m.body_parentid[b]
-            return False
-        return [g for g in range(self.m.ngeom) if under(self.m.geom_bodyid[g])]
+        self.floor = put_down(self, state, yaw, spot, side_sign)
+        self.cam_id, self.camera = sensor_camera(self, load(scene_path))
 
     def render(self):
-        """D455 colour + depth (metres along the optical axis) with the arm left out: the real looks are taken with
-        the arm folded at park or its own points masked (the standby pose here hovers beside the plush)."""
-        mujoco.mj_forward(self.m, self.d)
-        hide = self.robot_geoms()
-        saved = self.m.geom_rgba[hide].copy(), self.m.geom_matid[hide].copy()
-        self.m.geom_rgba[hide, 3] = 0.0
-        self.m.geom_matid[hide] = -1
-        r = mujoco.Renderer(self.m, 480, 640)
-        try:
-            r.update_scene(self.d, camera=self.cam_id)
-            rgb = r.render()
-            r.enable_depth_rendering()
-            r.update_scene(self.d, camera=self.cam_id)
-            depth = r.render().astype(np.float32)
-        finally:
-            r.close()
-            self.m.geom_rgba[hide], self.m.geom_matid[hide] = saved
-        depth[depth > 3.0] = 0
-        return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), depth
+        return render_d455(self, self.cam_id)
+
+
+def put_down(rig, state, yaw, spot, side_sign=1) -> float:
+    """Drop the plush in a resting state at a spot (mount frame, m) and let it settle; returns the tray floor z.
+    Works on any rig with m, d, sc and hold_steps (this file's StateRig, tools/sim_plush_collect.py SimRig)."""
+    m, d, sc = rig.m, rig.d, rig.sc
+    q = sc.plush_qpos
+    R = start_rotation(state, yaw, side_sign)
+    quat = np.zeros(4)
+    mujoco.mju_mat2Quat(quat, R.ravel())
+    floor = float(d.qpos[q + 2]) - 0.0005           # the tray floor the scene put it on
+    d.qpos[q:q + 3] = [spot[0], spot[1], 0.3]
+    d.qpos[q + 3:q + 7] = quat
+    d.qvel[sc.plush_qvel:sc.plush_qvel + 6] = 0
+    mujoco.mj_forward(m, d)
+    low = plush_points(m, d, sc.plush_body)[:, 2].min()
+    d.qpos[q + 2] += floor + 0.002 - low
+    mujoco.mj_forward(m, d)
+    rig.hold_steps(2.0)                             # settle
+    return floor
+
+
+def sensor_camera(rig, scene: dict):
+    """Point the model's global camera at the scene's D455 pose with the 640 x 480 focal length; (camera id, the
+    real detector's Camera)."""
+    m = rig.m
+    cam_cfg = scene["sensor_cameras"]["global"]
+    cam_t = np.array(v(cam_cfg["pos"]), float)
+    cam_R = np.array(v(cam_cfg["rot"]), float)
+    cid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_CAMERA, "global_cam")
+    m.cam_fovy[cid] = math.degrees(2 * math.atan(240 / FY))
+    m.cam_pos[cid] = cam_t
+    cq = np.zeros(4)
+    mujoco.mju_mat2Quat(cq, np.column_stack([cam_R[:, 0], -cam_R[:, 1], -cam_R[:, 2]]).ravel())
+    m.cam_quat[cid] = cq
+    return cid, Camera({"fx": FY, "fy": FY, "cx": 319.5, "cy": 239.5}, cam_R, cam_t)
+
+
+def robot_geoms(m):
+    base = m.body("base").id
+
+    def under(b):
+        while b > 0:
+            if b == base:
+                return True
+            b = m.body_parentid[b]
+        return False
+    return [g for g in range(m.ngeom) if under(m.geom_bodyid[g])]
+
+
+def render_d455(rig, cam_id):
+    """D455 colour + depth (metres along the optical axis) with the arm left out: the real looks are taken with
+    the arm folded at park or its own points masked (the standby pose here hovers beside the plush)."""
+    m, d = rig.m, rig.d
+    mujoco.mj_forward(m, d)
+    hide = robot_geoms(m)
+    saved = m.geom_rgba[hide].copy(), m.geom_matid[hide].copy()
+    m.geom_rgba[hide, 3] = 0.0
+    m.geom_matid[hide] = -1
+    r = mujoco.Renderer(m, 480, 640)
+    try:
+        r.update_scene(d, camera=cam_id)
+        rgb = r.render()
+        r.enable_depth_rendering()
+        r.update_scene(d, camera=cam_id)
+        depth = r.render().astype(np.float32)
+    finally:
+        r.close()
+        m.geom_rgba[hide], m.geom_matid[hide] = saved
+    depth[depth > 3.0] = 0
+    return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), depth
+
+
+def program_plan(rig, scene: dict, params: dict | None = None):
+    """The real program grasp for a rig's settled scene: render the D455 view, run the real detector, plan with
+    agentic_sim.real_plush.grasp_plan (default: configs/real_plush.json). The global camera is put back afterwards
+    (the ACT recorder renders it at its own focal length). (plan or None, detection or None)."""
+    m = rig.m
+    cid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_CAMERA, "global_cam")
+    saved = m.cam_fovy[cid].copy(), m.cam_pos[cid].copy(), m.cam_quat[cid].copy()
+    try:
+        cid, camera = sensor_camera(rig, scene)
+        bgr, depth = render_d455(rig, cid)
+        _, plushes, _, _ = rp.scene(bgr, depth, camera, None)
+    finally:
+        m.cam_fovy[cid], m.cam_pos[cid], m.cam_quat[cid] = saved
+        mujoco.mj_forward(m, rig.d)
+    if not plushes:
+        return None, None
+    true_xy = rig.plush_pose()[0][:2]
+    det = min(plushes, key=lambda p: math.hypot(p["x"] - true_xy[0], p["y"] - true_xy[1]))
+    return rp.grasp_plan(det, tuple(rig.ctrl.pan[:2]), params or rp.grasp_params()), det
 
 
 def jaw_angle(pct: float) -> float:

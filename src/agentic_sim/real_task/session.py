@@ -20,6 +20,7 @@ class RealSession:
                  standby_after: int | None = None):
         self.arm, self.log, self.event_log, self.task_cfg = arm, log, event_log, task_cfg
         self.standby_after = standby_after
+        self.tasks_started = 0
         self.tracker = Tracker()
         self.task = None
         self.paused = False
@@ -51,12 +52,24 @@ class RealSession:
         blocks = [{"block": i, "color": c, "xy": [round(float(t.pos[i][0]), 4), round(float(t.pos[i][1]), 4)],
                    "reachable": c == "plush" or bool(self.arm.reachable((float(t.pos[i][0]), float(t.pos[i][1]))))}
                   for i, c in enumerate(t.colors) if t.tray[i] == "storage"]
+        placed = [{"color": c, "xy": [round(float(t.pos[i][0]), 4), round(float(t.pos[i][1]), 4)]}
+                  for i, c in enumerate(t.colors) if t.tray[i] == "placement"]
         return {"storage": t.counts("storage"), "placement": t.counts("placement"), "clear": clear, "reason": reason,
+                "placement_blocks": placed,
                 "storage_blocks": blocks, "pan_xy": [float(x) for x in self.arm.pan_xy]}   # the chat page's tray map
 
+    def task_log(self) -> str | None:
+        """The event log of the task about to start: the server's file for the first, then -2, -3, ... (the executor
+        opens its log for writing, so a restart from the chat page wrote over the round before it; Thor 12/01)."""
+        if not self.event_log or self.tasks_started <= 1:
+            return self.event_log
+        stem, dot, ext = self.event_log.rpartition(".")
+        return f"{stem}-{self.tasks_started}.{ext}" if dot else f"{self.event_log}-{self.tasks_started}"
+
     def start_task(self):
+        self.tasks_started += 1
         ex = RealTaskExecutor(self.arm, self.tracker, real_task_config(self.arm, self.task_cfg, self.standby_after),
-                              log=self.log, event_log=self.event_log)
+                              log=self.log, event_log=self.task_log())
         ex.hooks.append(lambda e: e["kind"] == "block_removed" and self.tracker.remove(e["block"]))
         self.task = SimpleNamespace(ex=ex)
         self.log("task started (real arm)")
@@ -113,6 +126,9 @@ class RealHandler(TaskCommands):
 
     def cmd_scan(self):
         return self.session.scan()
+
+    def cmd_layout(self):
+        return self.session.arm.layout()
 
     # ---- keyboard operation (the chat page's 鍵盤操作; agentic_sim.real_task.jog) ----------------------------
     def _no_jog(self):

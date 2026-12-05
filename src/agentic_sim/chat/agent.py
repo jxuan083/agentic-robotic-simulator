@@ -30,11 +30,13 @@ Each turn's record says what happened: sent, or a reply (ask / reject / info / e
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 import time
 import uuid
 
 from agentic_sim.chat.llm import ServiceError
-from agentic_sim.chat.intent import asked_context, carry_pick_ref, plan, schema, state_for_prompt, system_prompt
+from agentic_sim.chat.intent import (Action, asked_context, carry_pick_ref, plan, quick_turn, schema, state_for_prompt,
+                                      system_prompt)
 from agentic_sim.chat.zh import Words
 
 
@@ -64,6 +66,7 @@ class ChatAgent:
         self._last_progress = None
         self.progress_reports = bool(cfg.get("progress_reports", True))   # skill_start -> [進度] lines
         self.need_choice = None    # question id whose disposal must be chosen again before parameters are accepted
+        self._over_said: set = set()   # (colour, delivered) over-deliveries already reported
         self.log = log or (lambda m: None)
         self.clock = clock
 
@@ -149,8 +152,12 @@ class ChatAgent:
         out = []
         drop_context = False
         for attempt in range(2):
+            q0 = st.get("question")      # a choice owed first, or a follow-up open: the usual path decides
+            quick = None if self.followup or (q0 and self.need_choice == q0["id"]) else \
+                quick_turn(text, st, self.words, shown)
             try:
-                rep = self._ask_model(text, st)
+                rep = SimpleNamespace(data=quick if isinstance(quick, dict) else {"intent": quick.intent}, model="rule",
+                                      latency_s=0.0, usage=None) if quick else self._ask_model(text, st)
             except Exception as e:  # noqa: BLE001  (model service down / bad reply: tell the user, send nothing)
                 kind = "service" if isinstance(e, (ServiceError, OSError, TimeoutError)) else "format"
                 rec["attempts"].append({"state": self._key(st), "error": f"{type(e).__name__}: {e}", "failure": kind})
@@ -159,7 +166,8 @@ class ChatAgent:
                 break
             try:
                 data = carry_pick_ref(rep.data, text, self.prev_text, self.words) if self.pick else rep.data
-                act = plan(data, st, self.words, self.max_count, text, self.keep_delivered, self.asked)
+                act = quick if isinstance(quick, Action) else \
+                    plan(data, st, self.words, self.max_count, text, self.keep_delivered, self.asked)
             except (KeyError, TypeError, ValueError) as e:   # schema-valid but unusable output
                 rec["attempts"].append({"state": self._key(st), "model_output": rep.data, "failure": "format",
                                         "error": f"{type(e).__name__}: {e}"})
@@ -229,9 +237,16 @@ class ChatAgent:
                 break
             except Exception as e:  # noqa: BLE001  (the server refused the command: nothing changed)
                 a["action"], a["reply"], a["refused"] = "say", "reject", f"{type(e).__name__}: {e}"
-                out = [f"系統沒有接受這個命令，帳本沒有改變（{e}）。"]
+                out = ["這句沒有改到訂單，請換個說法再說一次。"]       # the reason is in the transcript, not on screen
                 break
             a["sent"] = {"cmd": act.cmd, "args": act.args, "request_id": rid, "response": res}
+            for i, (cmd, args) in enumerate(act.then):       # the second pick of 「最左邊…和最右邊…」
+                try:
+                    a.setdefault("then", []).append(self._send(cmd, args, f"{rid}-{i + 2}"))
+                except Exception as e:  # noqa: BLE001
+                    a["then_refused"] = f"{type(e).__name__}: {e}"
+                    act.text = act.text.split("，再")[0] + "。後面那顆沒有加進訂單，請再說一次。"
+                    break
             if act.cmd == "task_answer":
                 self.followup = self.need_choice = None
             out = [act.text]
@@ -257,6 +272,10 @@ class ChatAgent:
         out = []
         for e in r.get("events", []):
             line = self.words.event(e)
+            if e["kind"] == "over_delivery":       # the same extra block at every revision: said once (12/02)
+                key = (e.get("color"), e.get("delivered"))
+                line = None if key in self._over_said else line
+                self._over_said.add(key)
             if line is None and self.progress_reports:
                 p = self.words.progress(e)
                 line = f"[進度] {p}" if p and p != self._last_progress else None   # repeated looks: said once

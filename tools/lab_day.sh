@@ -23,7 +23,7 @@
 #     plush        plush toy demos (leader): start -> grasp the plush -> lift, c, program places it at beige P0;
 #                  target from the D455 depth; session outputs/<date>-plush (configs/real_plush.json: P0)
 #     auto         scripted rounds: program grasp recorded (start -> lift), program place, automatic tray reset
-#     wristcam     fix the wrist camera's white balance (WB, default 4600 K) and frame rate; once per day
+#     wristcam     wrist camera: auto white balance (WB=<K> fixes it) and a fixed frame rate; once per day
 #     datacheck    every 5 rounds: training selection and desk issues of the newest LAST (20) episodes
 #     try          park -> channel, then t = leader test grasps from the channel (reach check for the cards)
 #     cards        create today's card positions from the template (once) and show them
@@ -39,11 +39,13 @@
 #                  the parameter set); grasp-map report plush | block draws outputs/grasp_map/<object>.png
 #     chat-web     chat page on the real arm (Q4=1: llama.cpp Q4_K_M on this PC; LLM_URL / LLM_MODEL: another service)
 #     d455-moved   has the D455 moved? ArUco marker pixels now vs REFERENCE (the set's rgb.png); not the depth, it drifts
+#     screen-rec   record one window (click it: the chat page) to outputs/screen_video/<date>_<name>_<time>.mp4; Ctrl-C saves
 #     d455-restore re-mounted D455: live height / tilt vs the target pose from the table plane, reference edges for
 #                  the in-plane position (--once: report only); then d455-capture / d455-fit
 #     d455-capture finals: D455 depth + follower readings for the camera pose. --auto (empty table, torque on):
 #                  the arm visits ~14 poses itself along the rig's route (--auto --dry-run: preview only); without it: torque off, poses by hand
 #     corr-fit     sag correction CORR from the reach aim checks (k) taken with the current POSE
+#     rig-save     record the exported POSE / TRAYS / CORR in outputs/current-rig.sh: every terminal uses them
 #     d455-fit     fit the D455 pose from the capture (uv / MuJoCo) -> outputs/d455/pose_<date>.json; use POSE=...
 #     joints       read-only live joint readout; Enter + label saves a sample
 #     torque       read-only per-joint torque readback of the follower (end of day: all must be 0)
@@ -60,6 +62,18 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# The rig values in use (RIG_DATE / POSE / TRAYS / CORR) are kept in outputs/current-rig.sh (step `rig-save`): a terminal that
+# has not exported one takes it from there, and an exported value that differs is flagged before the arm moves
+# (12/04: a second terminal still had the morning's POSE and every grasp missed by 2 cm).
+RIG_FILE=outputs/current-rig.sh
+RIG_DIFF=()
+if [[ -e "$RIG_FILE" ]]; then
+  while IFS='=' read -r k v; do
+    cur="${!k:-}"
+    if [[ -z "$cur" ]]; then export "$k=$v"
+    elif [[ "$cur" != "$v" ]]; then RIG_DIFF+=("$k=$cur（$RIG_FILE: $v）"); fi
+  done < <(grep -E '^(RIG_DATE|POSE|TRAYS|CORR)=' "$RIG_FILE")
+fi
 PY="${PY:-$HOME/miniconda3/envs/lerobot/bin/python}"
 DATE="${LAB_DATE:-$(date +%y%m%d)}"
 RIG="${RIG_DATE:-$DATE}"   # routes, tray corners and setup taught on this day (reuse them on a later day)
@@ -84,12 +98,27 @@ if [[ -n "${FAKE:-}" ]]; then MOTION=(--fake); else MOTION=(--config "$CONFIG" -
 [[ -n "${MANUAL_ALIGN:-}" ]] && MOTION+=(--manual-align)
 REPLACE_FLAG=(); [[ -n "${REPLACE:-}" ]] && REPLACE_FLAG=(--replace)
 need() { for f in "$@"; do [[ -e "$f" ]] || { echo "missing $f — run the earlier step first" >&2; exit 1; }; done; }
+# Before the arm moves: the rig values this terminal uses, and a stop when they differ from rig-save's
+rig_check() {
+  echo "rig: POSE=${POSE:-（預設）} TRAYS=$TRAYS CORR=${CORR:-（預設）}"
+  if ((${#RIG_DIFF[@]})); then
+    printf '注意：這個終端的設定跟 rig-save 記錄的不同：%s\n' "${RIG_DIFF[@]}"
+    read -r -p "用這個終端的值繼續？[y/N] " ans </dev/tty
+    [[ "$ans" == y || "$ans" == Y ]] || { echo "停止。unset 那個變數，或 export 成正確的值後再跑（或 rig-save 記成新值）"; exit 1; }
+  fi
+}
 say() { printf '\n== %s\n' "$*"; }
 
 step="${1:-env}"; shift || true
 case "$step" in
+  rig-save)
+    # Record the rig values exported in this terminal as the ones every terminal uses (after d455-fit / trays / corr-fit)
+    { echo "# rig values in use: tools/lab_day.sh rig-save $(date '+%F %T')"
+      for k in RIG_DATE POSE TRAYS CORR; do [[ -n "${!k:-}" ]] && echo "$k=${!k}"; done; } > "$RIG_FILE"
+    cat "$RIG_FILE" ;;
   env)
     say "date $DATE  rig $RIG  layout $LAYOUT"
+    echo "rig: POSE=${POSE:-（預設）} TRAYS=$TRAYS CORR=${CORR:-（預設）}"; ((${#RIG_DIFF[@]})) && printf '  ≠ rig-save: %s\n' "${RIG_DIFF[@]}"
     git log --oneline -1
     git status --short --untracked-files=no | head
     grep -E '^control_hz' "$CONFIG" || true
@@ -116,8 +145,9 @@ case "$step" in
     name="${1:-trays-$(date +%H%M)}"; root="outputs/$DATE-camera"; mkdir -p "$root"
     [[ -e "$root/measurements.json" ]] || cp outputs/261125-camera/measurements.json "$root/"  # same printed markers
     say "markers 40/41/42 and both trays fully in view (beige right edge too); s saves, q quits"
-    "$CAMPY" tools/calibrate_real_cameras.py --root "$root" global --config "$CONFIG" --name "$name" \
-      --compare "$(dirname "$REFERENCE")"
+    # compare with the previous reference set when it has one (a `locate` image used as REFERENCE has no reference.json)
+    prev="$(dirname "$REFERENCE")"; CMP=(); [[ -e "$prev/reference.json" ]] && CMP=(--compare "$prev")
+    "$CAMPY" tools/calibrate_real_cameras.py --root "$root" global --config "$CONFIG" --name "$name" "${CMP[@]}"
     if [[ -e "$root/$name/rgb.png" ]]; then
       echo "$root/$name/rgb.png" > outputs/current-reference.txt
       echo "overlay now uses $root/$name/rgb.png; re-teach both drop routes (REPLACE=1) after a tray move"
@@ -186,11 +216,16 @@ case "$step" in
         --session "outputs/$DATE-auto" --rounds "${ROUNDS:-5}" ${SEED:+--seed "$SEED"} ${POSE:+--pose "$POSE"} \
         ${CORR:+--corr "$CORR"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@" ;;
   wristcam)
-    # Fixed white balance and frame rate for the wrist camera: auto white balance turns the white desk cyan when
-    # the pink tray fills the view, and dynamic frame rate drops frames in dim light. Lost on replug: run each day.
+    # Wrist camera: auto white balance by default (any fixed 2800-6500 K turns the lab desk cyan and the pink tray
+    # white); WB=<K> fixes it for another light. Dynamic frame rate drops frames in dim light. Lost on replug.
     dev="${WRIST_DEV:-/dev/v4l/by-path/pci-0000:09:00.0-usb-0:1:1.0-video-index0}"
-    v4l2-ctl -d "$dev" -c white_balance_automatic=0
-    v4l2-ctl -d "$dev" -c white_balance_temperature="${WB:-4600}" -c exposure_dynamic_framerate=0
+    if [ -n "${WB:-}" ]; then
+      v4l2-ctl -d "$dev" -c white_balance_automatic=0
+      v4l2-ctl -d "$dev" -c white_balance_temperature="$WB"
+    else
+      v4l2-ctl -d "$dev" -c white_balance_automatic=1
+    fi
+    v4l2-ctl -d "$dev" -c exposure_dynamic_framerate=0
     v4l2-ctl -d "$dev" --list-ctrls | grep -E "white_balance|exposure_dynamic|auto_exposure" ;;
   datacheck)
     # Between collection blocks: would training take the newest episodes, and what to fix at the desk (read-only).
@@ -244,11 +279,13 @@ PYEOF
     TRAY_ARG=(); [[ -e "$TRAYS" ]] && TRAY_ARG=(--trays "$TRAYS")
     "$PY" tools/finals_reach.py preview --serial "$D455" "${TRAY_ARG[@]}" ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@" ;;
   reach)
+    rig_check
     need "$ROUTE"
     TRAY_ARG=(); [[ -e "$TRAYS" ]] && TRAY_ARG=(--trays "$TRAYS")
     "$PY" tools/finals_reach.py reach --serial "$D455" --route "$ROUTE" --config "$CONFIG" "${TRAY_ARG[@]}" \
         ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${SPEED:+--speed "$SPEED"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@" ;;
   task-server)
+    rig_check
     if [[ -n "${FAKE_TABLE:-}" ]]; then
       "$PY" tools/real_task_server.py --fake "$FAKE_TABLE" ${STANDBY_AFTER:+--standby-after "$STANDBY_AFTER"} "$@"
     else
@@ -258,6 +295,7 @@ PYEOF
           ${PLUSH_POLICY:+--plush-policy "$PLUSH_POLICY"} ${LABEL:+--trial-label "$LABEL"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@"
     fi ;;
   grasp-map)
+    rig_check
     # docs/grasp-refine.md: measure a program grasp per cell, before / after a refinement round
     obj="${1:-plush}"; shift || true
     if [[ "$obj" == report ]]; then
@@ -298,6 +336,23 @@ print(list(a.__path__)[0] + ":" + list(b.__path__)[0])' 2>/dev/null); then
         "${STT_ARGS[@]}" "$@" ;;
   d455-moved)
     "$PY" tools/d455_moved.py --serial "$D455" --reference "$REFERENCE" "$@" ;;
+  screen-rec)
+    # Only the clicked window's area, never the whole desktop. Written as MKV while recording (a killed recorder
+    # still leaves a playable file), remuxed to MP4 after Ctrl-C. Put the window where it stays (full screen) first.
+    name="${1:-chat}"; disp="${DISPLAY:-:1}"; mkdir -p outputs/screen_video
+    say "click the window to record (chat page, already full screen); Ctrl-C stops and saves outputs/screen_video/${DATE}_${name}_<time>.mp4"
+    g="$(xwininfo -display "$disp")"
+    out="outputs/screen_video/${DATE}_${name}_$(date +%H%M%S)"   # named after the click: the file time is the video's 0:00
+    x=$(awk '/Absolute upper-left X/{print $NF}' <<<"$g"); y=$(awk '/Absolute upper-left Y/{print $NF}' <<<"$g")
+    w=$(awk '/^ *Width:/{print $NF}' <<<"$g"); h=$(awk '/^ *Height:/{print $NF}' <<<"$g")
+    echo "recording ${w}x${h} at $x,$y -> $out.mkv"
+    ffmpeg -loglevel error -y -f x11grab -draw_mouse 1 -framerate 30 -video_size "$((w/2*2))x$((h/2*2))" -i "$disp+$x,$y" \
+        -c:v libx264 -preset veryfast -crf 24 -pix_fmt yuv420p "$out.mkv" || true
+    if ffmpeg -loglevel error -y -i "$out.mkv" -c copy -movflags +faststart "$out.mp4"; then
+      rm -f "$out.mkv"; echo "saved $out.mp4 ($(du -h "$out.mp4" | cut -f1))"
+    else
+      echo "kept $out.mkv (remux failed)"
+    fi ;;
   d455-restore)
     # Target = the fitted pose (POSE=..., else 11/25); TARGET=outputs/d455/restore-target-*.json for a pose saved with t.
     "$CAMPY" tools/d455_restore.py --serial "$D455" --target "${TARGET:-${POSE:-outputs/d455/pose_261125.json}}" \
@@ -313,7 +368,7 @@ print(list(a.__path__)[0] + ":" + list(b.__path__)[0])' 2>/dev/null); then
     cap="${CAPTURE:-$(ls -d outputs/d455/capture-* | tail -1)}"
     MENAGERIE_DIR="${MENAGERIE_DIR:-$ROOT/outputs/mujoco_menagerie}" uv run -q --with opencv-python-headless \
         tools/finals_calib.py fit --capture "$cap" ${POSE:+--init "$POSE"} --out "outputs/d455/pose_$DATE.json" "$@"
-    echo "use it: export POSE=outputs/d455/pose_$DATE.json" ;;
+    echo "use it: export POSE=outputs/d455/pose_$DATE.json; tools/lab_day.sh rig-save" ;;
   joints)
     # Read-only joint readout for the joint-map check and touch points (writes nothing to the arm, torque stays off).
     # Each Enter saves the current reading with a typed label to outputs/<date>-joints/samples.jsonl; q quits.

@@ -36,10 +36,10 @@ def texts(app, kind=None):
     return out
 
 
-def make(colors, replies):
+def make(colors, replies, log_path=None):
     w = FakeWorld(colors)
     srv = FakeServer(w)
-    app = WebChat(lambda name: srv, ReplayLLM(replies), CFG)
+    app = WebChat(lambda name: srv, ReplayLLM(replies), CFG, log_path=log_path)
     app.connect()
     return w, app
 
@@ -51,11 +51,12 @@ def test_quick_replies_follow_the_question_options():
     assert quick_replies(None, W) == []
 
 
-def test_hold_return_through_the_page_log():
+def test_hold_return_through_the_page_log(tmp_path):
+    log = tmp_path / "chat.jsonl"
     w, app = make(["red", "red", "red", "blue", "blue", "yellow"],
                   {"我要三顆紅色": I("order_total", [("red", 3)]),
                    "總共一紅兩藍": I("order_total", [("red", 1), ("blue", 2)]),
-                   "放回去": I("answer", question_id=1, choice="return")})
+                   "放回去": I("answer", question_id=1, choice="return")}, log_path=str(log))
     assert app.send("我要三顆紅色", None, None)
     wait_idle(app)
     run_until(w, lambda w: w.ex.skill is not None and w.ex.skill.name == "place" and w.ex.skill.params["nth"] == 2
@@ -78,6 +79,14 @@ def test_hold_return_through_the_page_log():
     assert [m["text"] for m in app.log if m["kind"] == "user"] == ["我要三顆紅色", "總共一紅兩藍", "放回去"]
     assert w.ex.ledger.snapshot()["delivered"] == {"red": 1, "blue": 2}
     assert [m["seq"] for m in app.log] == list(range(len(app.log)))
+    # the conversation log: the words, the model's intent and sent command, and the page's lines, with the clock
+    kept = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    assert all(r["wall"] for r in kept)
+    assert [r["text"] for r in kept if r["kind"] == "user"] == ["我要三顆紅色", "總共一紅兩藍", "放回去"]
+    turns = [r["record"] for r in kept if r["kind"] == "turn"]
+    assert [t["user"] for t in turns] == ["我要三顆紅色", "總共一紅兩藍", "放回去"]
+    assert turns[-1]["attempts"][-1]["sent"]["cmd"] == "task_answer"
+    assert any(l["text"].startswith("[系統] 完成") for r in kept if r["kind"] == "lines" for l in r["lines"])
 
 
 def test_answer_to_a_question_the_page_never_showed_is_not_sent():
@@ -141,7 +150,7 @@ def test_http_page_send_and_events():
                 got.append(json.loads(line[6:]))
         r.close()
         assert [m["kind"] for m in got][:2] == ["ready", "user"]
-        assert any(m["kind"] == "lines" and m["lines"][0]["text"] == "好的，需求改為 紅色 1。" for m in got)
+        assert any(m["kind"] == "lines" and m["lines"][0]["text"] == "好的，要 紅色 1。" for m in got)
     finally:
         srv.shutdown()
 
@@ -254,3 +263,13 @@ def test_server_console_q_ends_and_ctrl_c_while_idle_only_says_how():
     assert not t.is_alive()
     assert any("只在動作中暫停" in x for x in said) and any("再按一次 q" in x for x in said)
     assert not raw.asked                       # no blocking prompt: the server kept serving while it waited
+
+
+
+def test_new_order_phrases_clear_the_ledger_like_the_reset_tool():
+    """12/02: 「重新訂訂單」 only got 「請告訴我新的需求」, and the next 「藍2」 was added to the old order."""
+    from chat_web import TOOLS, route
+    tools = [{"name": t["name"]} for t in TOOLS]
+    for said in ("重新訂訂單", "重新下單", "新訂單", "清空訂單", "重新開始"):
+        assert route(said, tools) == "reset", said
+    assert route("再訂兩顆藍色", tools) is None

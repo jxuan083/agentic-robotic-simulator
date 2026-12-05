@@ -1,11 +1,13 @@
 # 需求帳本與任務執行器
 
-對應 issue [#5](https://github.com/jxuan083/agentic-robotic-simulator/issues/5)。在模擬中做到「需求可以中途修改，系統知道已完成多少，並依實際結果修正剩下的工作」。之後的 agent、感知與 ACT 都接在這一層上。
+這份文件說明系統的決策層：需求帳本記錄「要什麼、已交付多少」，任務執行器依帳本選下一個技能，處理中途改單、缺料與多交，並依實際結果修正剩下的工作。給想了解改單規則、在模擬中重跑驗收，或要在執行器上接新技能的人。
 
-- 只用模擬真值判斷積木位置與交付結果，證據標明 `sim_truth`；之後由相機感知取代。
-- 改單用結構化命令輸入（伺服器指令或 CLI），這裡不接 LLM、聊天介面或自然語言解析。
-- 抓取段先用腳本化技能，只靠物理接觸；介面保留給之後的 ACT。
-- 速度、高度、放置格位等參數都是 `provisional`（`configs/task.yaml`），只在暫定場景中調過。
+同一個執行器用在模擬（Isaac Sim、MuJoCo）和實機：實機版 `RealTaskExecutor` 繼承它，只換掉碰到實體世界的部分，見[real-task.md](real-task.md)。聊天層（自然語言）在這一層之上，見[chat-layer.md](chat-layer.md)；這裡只接結構化命令（伺服器指令或 CLI）。
+
+本文的模擬驗收：
+- 積木位置與交付結果讀模擬真值，證據標明 `sim_truth`；決賽整單的模擬另有相機模式（見「決賽整單」）。
+- 抓取用腳本化技能，只靠物理接觸；介面保留給學習政策。
+- 速度、高度、放置格位等參數在 `configs/task.yaml`，標為暫定（`source: provisional`）：只在模擬的暫定場景中調過，沒有用實機量過。
 
 ## 架構
 
@@ -38,6 +40,7 @@ flowchart LR
 |---|---|
 | 改單的語意 | `total` 是新的總需求（沒列到的顏色不再需要）；`add` 是在原需求上增加；`set` 只改列出的顏色（0 表示不要了），其他顏色保留，在執行器套用時才和當時的需求合併，所以先到的其他改單不會被蓋掉 |
 | 數量上限 | 套用後每個顏色最多 `order.max_per_color`（8，`configs/task.yaml`）。下單時連同還沒套用的改單一起檢查，超過就拒絕（帳本與 revision 不變）；套用時再檢查一次，超過就發 `order_rejected` 事件 |
+| 指定某一顆 | `task_order` 帶 `pick: {color, ref}`（例如「左上角那顆紅色」，`agentic_sim.task.pick_ref`），訂單只加這一顆，夾取時從最近一次觀測選出。方向對應見 `configs/task.yaml` 的 `pick_ref` |
 | 改單時還沒夾到東西 | 這個顏色還需要就繼續；不需要就依階段停止：接近或下降中垂直退回安全高度；夾爪正在閉合就先張開再退回 |
 | 改單時手上夾著東西，新需求還要這個顏色 | 照常送完 |
 | 改單時手上夾著東西，新需求不要這個顏色 | 停下並保持夾持（低於安全高度就先垂直抬起），提出問題：放回原位（`return`）、放到指定位置（`place_at`，帶 `xy`）、照樣送出（`deliver`）。回答前不鬆爪、不回 home |
@@ -45,6 +48,7 @@ flowchart LR
 | 已經鬆爪、數量超過新需求 | 回報多交，從放置盤把最後放的那顆取回來源盤（原位置，原位置被佔就放最近的空位） |
 | 缺料 | 先做能做的；做完仍缺時提出問題，內容包含已交付、缺少數量、來源盤剩下的顏色。選項：換色（`substitute`，帶 `color`）、減量（`reduce`）、等補料（`wait`）。不自行換色 |
 | 回答之後又改單 | 新需求又需要手上的顏色時，問題作廢，直接送出 |
+| 送出的不收回（`no_return`，預設關閉；實機一律開啟） | 只從來源盤搬到放置盤。手上夾著但不再需要的方塊，選項只有照樣送出（`deliver`）或握著等人取下（`hold`，取下後回答 `removed`）；多交只回報、留在放置盤，不取回 |
 
 ### 技能與取消
 
@@ -56,14 +60,13 @@ flowchart LR
 | `place` | `rise`、`transport` | 停在原處，手上有積木 |
 | | `lower` | 垂直退回安全高度，手上有積木 |
 | | `release`、`retreat`、`verify` | 不可取消（已鬆爪），做完後依結果處理多交 |
-
-`pick` 在 `rise` 階段升到安全高度後，夾爪不是張開的就先張開（2026-12-01）。搬運或抬起時掉落（`dropped`）的技能會直接結束，夾爪停在閉合；原本下一次 `pick` 用閉著的夾爪下降，把積木推開，結果又判成掉落。MuJoCo 隨機 8 顆的場景裡，一顆掉落後接著 5 次夾取全部失敗；修正後同一場景，掉落之後的夾取恢復正常（`tests/test_task.py` 的 `test_a_pick_after_a_dropped_block_opens_the_gripper_first`）。
 | `hold` | `rise`、`hold` | 等回答；回答後結束 |
 | `home` | `rise`、`home` | 有新工作就停 |
 
 - 取消後的退回動作本身不可再取消。
 - 「已停止」以手臂實際停下為準：關節命令已到 IK 解，而且量測到的關節速度（相鄰幀位置差）低於門檻。不以送出停止要求為準。
 - 每一幀的命令都帶著它所屬的 revision。改單後，繼續執行的技能改標新 revision，取消後的退回動作也屬於新 revision；舊 revision 的命令不再出現。
+- `pick` 在 `rise` 階段升到安全高度後，夾爪不是張開的就先張開。搬運或抬起時掉落（`dropped`）的技能結束時夾爪是閉合的；不先張開的話，下一次 `pick` 會用閉著的夾爪下降、把積木推開，接連失敗。MuJoCo 隨機 8 顆的場景驗證過：掉落之後的夾取恢復正常（`tests/test_task.py` 的 `test_a_pick_after_a_dropped_block_opens_the_gripper_first`）。
 
 ### 交付核對
 
@@ -73,7 +76,7 @@ flowchart LR
 - 積木已靜止（速度 < 0.01 m/s）；
 - 夾爪張開，EE 在積木上方至少 3 cm。
 
-時間內沒有全部符合就記為 `uncertain`。取回的積木核對它在來源盤內後，帳本減一。
+時間內沒有全部符合就記為 `uncertain`。取回的積木核對它在來源盤內後，帳本減一。實機改用 D455 觀測核對，規則見[real-task.md](real-task.md#目前規則)。
 
 ## 使用
 
@@ -121,7 +124,7 @@ events:
 checks: [...]
 ```
 
-觸發條件是執行器事件（技能階段、核對過的交付、問題），所以每次執行、兩個引擎都在相同的階段觸發。
+觸發條件是執行器事件（技能階段、核對過的交付、問題），所以每次執行、兩個引擎都在相同的階段觸發。場景檔可用 `task: {no_return: true}` 開啟送出不收回的規則。
 
 ## 驗收
 
@@ -136,6 +139,8 @@ checks: [...]
 | 5. 缺料 | `shortage_substitute` | 問題內容正確；回答前黃色不被碰；換黃後帳本紅 1、藍 1、黃 1 |
 | 6. 舊命令失效 | 全部 | 改單後沒有任何舊 revision 的命令 |
 | 7. 停止延遲 | 有取消的場景 | 只記錄，不設目標值 |
+
+送出不收回的規則另有兩個場景：`no_return_hold`（搬運中改單，回答握著、取下後繼續，紅色不回來源盤）與 `no_return_over_delivery`（多交只回報、留在放置盤）。
 
 ### 結果（2026-11-18）
 
@@ -171,7 +176,7 @@ checks: [...]
 
 「不再往舊目標移動」是改單後量測的 EE 在原本移動方向上不再前進的時間（`tools/plot_task.py` 從逐幀紀錄計算），MuJoCo 是 1 幀、Isaac 是 2 幀；Isaac 的增益較軟，停下需要較久。
 
-圖（交接資料夾 `figures/task/`）：`<場景>_timeline.png`（兩個引擎的 EE 高度、技能區間、改單／問題／回答時間點、各顏色的已交付數量）、`summary.png`（各場景的完成時間與停止延遲）。
+圖存到 `outputs/figures/task/`：`<場景>_timeline.png`（兩個引擎的 EE 高度、技能區間、改單／問題／回答時間點、各顏色的已交付數量）、`summary.png`（各場景的完成時間與停止延遲）。
 
 ```bash
 DISPLAY= ISAAC_CONTAINER_NAME=ars-plot docker/isaac/run.sh /isaac-sim/python.sh tools/plot_task.py
@@ -192,14 +197,14 @@ DISPLAY= ISAAC_CONTAINER_NAME=ars-plot docker/isaac/run.sh /isaac-sim/python.sh 
   `executor.camera` 設定時，觀測改由 `Observe` 技能用相機完成，抓取也改由相機定位（`agentic_sim.task.camera`）。看不清時送出 `observation_unclear` 事件，不提缺料問題。
 - **缺料選項**：`shortage.options` 可以限制選項，例如只有改色與等待。問題另外帶 `substitute_candidates`（來源盤內不在訂單裡的顏色）與 `delivery_sequence`（交付順序），聊天就能說「一藍一紅已放好…」。
 
-## 已知問題與限制
+## 限制
 
-- **只用模擬真值**：積木位置、交付核對都直接讀模擬器，沒有感知誤差、遮擋或辨色錯誤。
+- **模擬驗收只用模擬真值**：上述驗收的積木位置、交付核對都直接讀模擬器，沒有感知誤差、遮擋或辨色錯誤。相機模式只在決賽整單情境驗收；實機用 D455 觀測。
 - **抓取是腳本化的**：接近點、夾取高度與固定指間隙都是暫定值（`configs/task.yaml`），只在暫定場景調過；積木只會是正立的。
 - **Isaac 回報的關節速度**：夾住積木靜止時，PhysX 回報約 0.2 rad/s 的關節速度，所以「停下」改用相鄰幀的關節位置差判斷（兩個引擎相同）。
-- **等回答時沒有逾時**：手臂會一直舉著。模擬中沒問題；實機會下垂、馬達發熱，等實機數據再決定。
-- **放置格位固定 6 個**（間隔 7 cm），格位滿了會詢問。
-- **緊急停止的實機行為不在範圍內**，這裡只處理一般改單與暫停。
+- **等回答時沒有逾時**：手臂會一直舉著。模擬中沒問題；實機會下垂、馬達發熱。
+- **放置格位**：模擬固定 6 個（間隔 7 cm，`placement_slots`），格位滿了會詢問；實機用米盤 P1–P4。
+- **緊急停止**不在這一層處理，這裡只處理一般改單與暫停；實機的暫停與停止見[real-task.md](real-task.md#暫停與結束)。
 
 ## 檔案
 
@@ -208,11 +213,12 @@ DISPLAY= ISAAC_CONTAINER_NAME=ars-plot docker/isaac/run.sh /isaac-sim/python.sh 
 | `src/agentic_sim/task/ledger.py` | 需求帳本、事件、重播 |
 | `src/agentic_sim/task/skills.py` | `pick`、`place`、`hold`、`home` 技能，取消規則，觀察與結果格式 |
 | `src/agentic_sim/task/executor.py` | 任務執行器 |
+| `src/agentic_sim/task/pick_ref.py` | 位置指定（「最左邊那顆」）對應到哪一顆 |
 | `src/agentic_sim/task/scenario.py` | 場景觸發與檢查 |
 | `src/agentic_sim/task/runner.py` | 兩個 session 共用的接線 |
 | `src/agentic_sim/task/server_cmds.py` | `task_*` 伺服器指令 |
-| `configs/task.yaml` | 執行器參數、放置格位（provisional） |
-| `configs/tasks/*.yaml` | 6 個驗收場景 |
+| `configs/task.yaml` | 執行器參數、放置格位（暫定） |
+| `configs/tasks/*.yaml` | 6 個驗收場景、2 個送出不收回場景、決賽整單場景 |
 | `tools/task.py` | 下單、改單、回答、查詢的 CLI |
 | `tools/run_task.sh` | 在一個引擎跑一個場景（GUI、只錄模擬器視窗） |
 | `tools/plot_task.py` | 時間軸圖、完成時間與停止延遲（Isaac 容器內執行） |

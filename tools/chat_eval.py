@@ -38,8 +38,12 @@ def main(argv=None) -> int:
     ap.add_argument("--repeat", type=int, default=1, help="run the table this many times (model variability)")
     ap.add_argument("--base-url", help="model service URL (default: configs/chat.yaml llm.base_url)")
     ap.add_argument("--model", help="served model name (default: configs/chat.yaml llm.model)")
+    ap.add_argument("--finals", action="store_true",
+                    help="the real arm's chat settings (no_return, free_chat on; what chat_web uses with --backend real)")
     a = ap.parse_args(argv)
     cfg = load(a.config)
+    if a.finals:
+        cfg.update(no_return=True, free_chat=True)
     if a.base_url:
         cfg["llm"]["base_url"] = a.base_url
     if a.model:

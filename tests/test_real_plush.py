@@ -182,6 +182,42 @@ def test_a_box_shaped_part_is_gripped_across_its_short_side_with_the_jaw_opened_
     assert 37.0 < plan["open_pct"] < 45.0 and math.isclose(np.interp(plan["open_pct"], [37, 45], [56.9, 67.7]), need)
 
 
+def test_a_leaning_tram_is_gripped_by_the_centre_to_top_direction_not_its_square_top_outline():
+    """12/02 real p2: tilted 1/4, the jaw ~90 deg off on the three misses. The leaning tram's top outline reads near
+    square (12/01: 52-60 x 48-56 mm) and its top_yaw a grid direction; the lean (footprint centre -> top) does not."""
+    g = {k: v for k, v in rp.grasp_params().items() if k != "states"} | {
+        "radial_mm": 0.0, "tangential_mm": 0.0, "below_top_mm": 26.0, "lean_back_mm": 20.0, "open_margin_mm": 16.0}
+    # leaning towards +y, 40 deg off the radial (+x); top_yaw says 0 (a grid direction)
+    lean = np.array([math.cos(math.radians(40.0)), math.sin(math.radians(40.0))])
+    tilt = {"x": 0.25, "y": 0.10, "z_top": 0.09, "height_mm": 88.0, "yaw": 0.0, "top_yaw": 0.0, "state": "tilted",
+            "top_xy": (np.array([0.25, 0.10]) + 0.03 * lean).tolist()}
+    for grip, off in (("across", 90.0), ("along", 0.0)):
+        p = g | {"lean_grip": grip}
+        plan = rp.grasp_plan(tilt, (0.0, 0.0), {"states": {"tilted": p}} | p)
+        assert abs((math.degrees(plan["yaw"]) - 40.0 - off + 90) % 180 - 90) < 1e-6
+        # the grasp centre 20 mm back from the top towards the footprint centre, the jaw opened past the 60 mm part
+        assert np.allclose(plan["head"], np.array(tilt["top_xy"]) - 0.020 * lean)
+        assert plan["open_pct"] > 50.0 and math.isclose(plan["xyz"][2], 0.09 - 0.026)
+
+
+def test_a_toy_tipped_back_is_gripped_with_the_jaws_opening_along_its_window_band():
+    """12/03 real p3: tilted 0/3, the toy dog-up and tipped back about the tram's long axis; the centre -> top lean
+    was 8-14 mm and the jaw closed along the toy. p4 (lean_grip band): the opening along the green band (tram_yaw),
+    at the top; without the band, the p3 lean grasp."""
+    g = {k: v for k, v in rp.grasp_params().items() if k != "states"} | {
+        "radial_mm": 0.0, "tangential_mm": 0.0, "lean_grip": "band", "lean_half_mm": 25.0, "lean_back_mm": 0.0,
+        "below_top_mm": 26.0}
+    params = {"states": {"tilted": g}} | g
+    tilt = {"x": 0.25, "y": 0.10, "z_top": 0.085, "height_mm": 85.0, "yaw": 0.0, "top_yaw": 0.0, "state": "tilted",
+            "top_xy": [0.245, 0.105], "tram_yaw": math.radians(60.0)}
+    plan = rp.grasp_plan(tilt, (0.0, 0.0), params)
+    assert abs((math.degrees(plan["yaw"]) - 60.0 + 90) % 180 - 90) < 1e-6          # the opening along the band
+    assert np.allclose(plan["head"], [0.245, 0.105]) and math.isclose(plan["xyz"][2], 0.085 - 0.026)
+    p3 = params | {"lean_grip": "across", "states": {"tilted": g | {"lean_grip": "across"}}}
+    no_band = dict(tilt, tram_yaw=None)
+    assert math.isclose(rp.grasp_plan(no_band, (0.0, 0.0), params)["yaw"], rp.grasp_plan(no_band, (0.0, 0.0), p3)["yaw"])
+
+
 def test_the_top_outline_of_a_tram_standing_on_its_end_is_its_end_face_not_the_head_below():
     """Tilted (rigid model in MuJoCo, 12/01): the top 12 mm are the tram's end face; the head sticks out lower."""
     rng = np.random.default_rng(7)

@@ -57,8 +57,9 @@ class Tracker:
         self.yaw[b] = float(d.get("yaw", 0.0))
         self.tray[b] = tray_of(d)
 
-    def update(self, detections: list, exclude=()) -> list:
+    def update(self, detections: list, exclude=(), reserve=()) -> list:
         """Match one scan (dicts with color, tray, x, y, z_top, yaw; mount m). exclude: IDs not on the table (held).
+        reserve: IDs matched by position only, never taken by a detection elsewhere (delivered blocks).
         Returns [(id, detection)]; detections outside both trays (except the plush) are ignored."""
         dets = [d for d in detections if tray_of(d) is not None]
         pairs = sorted((math.hypot(d["x"] - self.pos[b][0], d["y"] - self.pos[b][1]), i, b)
@@ -76,7 +77,7 @@ class Tracker:
             if i in used_d:
                 continue
             spare = [b for b in range(len(self)) if b not in used_b and b not in exclude and b not in self.gone
-                     and self.colors[b] == d["color"] and self.tray[b] is None]
+                     and b not in reserve and self.colors[b] == d["color"] and self.tray[b] is None]
             if spare:
                 b = spare[0]
                 self._set(b, d)

@@ -50,7 +50,25 @@ from agentic_sim.server.core import SimServer  # noqa: E402
 HZ = 30
 RETRY_OUT_MM = 10.0     # a retry grasps this much further from the base per earlier miss here (11/27: the misses
 RETRY_NEAR_M = 0.03     # closed 15-25 mm short, in front of the block); "here": within this of a missed target
+SEEN_KEYS = ("state", "height_mm", "size_mm", "top_size_mm", "top_xy", "yaw", "top_yaw", "head", "parts", "tram_yaw")
+PLUSH_UNSURE_PCT = 4.0  # plush: a gripper reading under held_pct + this is checked on the D455 at the lift (12/02: held
+                        # at 9.9 % in the dog's neck, released as a miss; an empty close reads 8.6-8.7 %)
+PLUSH_EMPTY_PCT = 1.2   # plush: a reading under close_pct + this closed on nothing (empty 8.3-8.7 %, a held toy 9.8+)
 
+
+IGNORE_OVER_M = 0.04  # a spot the operator called "not a hand": over-tray pixels this close to it do not block a look
+TRAY_MOVED_MM = 15     # a tray corner this far from TRAYS at the start: the task asks before it begins
+
+
+def over_reason(info: dict) -> str:
+    """Why a look is not clear, said so the operator knows what to move: which tray, where, how high."""
+    w = info.get("over_where") or {}
+    tray = {"pink": "粉盤", "beige": "米盤"}.get(w.get("tray"), "托盤")
+    if not w:
+        return "托盤上方有手或手臂"
+    x, y = (round(v * 1000) for v in w["xy"])
+    return (f"托盤上方有手或手臂（{tray}上方約 ({x}, {y}) mm、高 {w['height_mm']} mm；"
+            f"若是倒下或放歪的玩偶，扶正或移到盤中間）")
 
 class ServerTerminal:
     """The operator console plus the chat page's pause: key() reports a pause request as Esc once; a menu shown
@@ -112,6 +130,7 @@ class RealArm:
         self.park, self.channel = self.data["park"]["pose"], self.data["channel"]["command"]
         self.support = self.data["park_support"]
         self.quads = json.loads(Path(args.trays).read_text())["quads"]
+        self.last_over = self.ignore_over = None      # what blocked the last look; a spot to see past (scan)
         self.cam = camera_from_pose(args.pose)
         self.model = ArmModel.from_file(find_calibration(args.follower_id), ROOT)
         self.corr = make_corr(args.corr)
@@ -180,6 +199,20 @@ class RealArm:
         follow(self.driver, self.route.reverse(), ("起姿", "停放位"))
         self.where = "park"
 
+    def tray_shift_mm(self) -> dict:
+        """The trays now against TRAYS (the corners the task places by): mm per tray (12/04: a tray moved since the
+        reference puts P1-P4 / P0 on its rim). Raises when the trays are not found (a hand, blocks on the rim)."""
+        from agentic_sim.real_d455 import open_aligned
+        from agentic_sim.real_locate import quad_shift_mm, reference_quads
+        read, _, stop = open_aligned(self.args.serial)
+        try:
+            for _ in range(10):
+                bgr, _ = read()
+        finally:
+            stop()
+        outer = json.loads(Path(self.args.trays).read_text()).get("method") == "outer rim"
+        return quad_shift_mm(self.cam, self.quads, reference_quads(bgr, outer=outer))
+
     def scan(self):
         from auto_collect import snapshot
         from agentic_sim.real_d455 import open_aligned
@@ -204,33 +237,41 @@ class RealArm:
                     raise
                 time.sleep(2.0)
         occluded = bool(info.get("occluded"))
+        self.last_over = info.get("over_where") if occluded else None
+        ign = self.ignore_over
+        if occluded and ign and self.last_over and math.hypot(self.last_over["xy"][0] - ign["xy"][0],
+                                                              self.last_over["xy"][1] - ign["xy"][1]) < IGNORE_OVER_M:
+            occluded = False        # the operator said this spot is not a hand (the executor's occluded question)
         k = float(info.get("depth_scale", 1.0))
         if abs(k - 1.0) > 0.03:   # the drift is corrected against the table; a large one is worth a look
             print(f"（D455 深度漂移 {(k - 1) * 100:+.1f}%，已依桌面校正；相機有沒有移動看 d455-restore 的標記比對）", flush=True)
-        if arm:
-            self._save_look(bgr, depth, arm, blocks, occluded)
-        return blocks, not occluded, "托盤上方有手或手臂" if occluded else ""
+        self.last_look = self._save_look(bgr, depth, arm, blocks, occluded)
+        return blocks, not occluded, over_reason(info) if occluded else ""
 
-    def _save_look(self, bgr, depth, arm, blocks, occluded):
-        """A look from the start pose kept for checking: outputs/looks/<run>/look-HHMMSS.png (the arm mask in red,
-        the detections in green) and .npz (colour + aligned depth, the arm segments)."""
+    def _save_look(self, bgr, depth, arm, blocks, occluded) -> str:
+        """Every look kept, so a failed grasp can be replayed offline (the grasp-refine skill): outputs/looks/<run>/
+        look-HHMMSS.png (the arm mask in red, the detections in green) and .npz (colour + aligned depth, the arm
+        segments; none at park). Returns the .npz path relative to the repo, as the grasp trials log it."""
         import cv2
         from agentic_sim.real_plush import arm_mask
         out = ROOT / "outputs/looks" / Path(self.args.events).stem
         out.mkdir(parents=True, exist_ok=True)
         stem = out / f"look-{time.strftime('%H%M%S')}"
-        mask = arm_mask(depth, self.cam, arm)
         img = bgr.copy()
-        img[mask] = (0.5 * img[mask] + [0, 0, 127]).astype(np.uint8)
+        if arm:
+            mask = arm_mask(depth, self.cam, arm)
+            img[mask] = (0.5 * img[mask] + [0, 0, 127]).astype(np.uint8)
         for b in blocks:
             u, v = self.cam.project([[b["x"], b["y"], b.get("z_top", 0.03)]])[0].astype(int)
             cv2.circle(img, (int(u), int(v)), 6, (0, 255, 0), 2)
             cv2.putText(img, f"{b['color']} {b.get('tray', '')}", (int(u) + 8, int(v)), cv2.FONT_HERSHEY_SIMPLEX, 0.4,
                         (0, 255, 0), 1)
-        cv2.putText(img, f"start-pose look: {len(blocks)} blocks" + ("  OCCLUDED" if occluded else ""), (8, 18),
+        cv2.putText(img, f"{'start-pose' if arm else 'park'} look: {len(blocks)} blocks" + ("  OCCLUDED" if occluded else ""), (8, 18),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
         cv2.imwrite(str(stem) + ".png", img)
-        np.savez_compressed(str(stem) + ".npz", bgr=bgr, depth=depth, arm=np.array([[*a, *b, r] for a, b, r in arm]))
+        np.savez_compressed(str(stem) + ".npz", bgr=bgr, depth=depth,
+                            arm=np.array([[*a, *b, r] for a, b, r in (arm or [])]).reshape(-1, 7))
+        return str(Path(str(stem) + ".npz").relative_to(ROOT))
 
     def pick(self, block, phase=None, trial=None):
         """One grasp, logged as a trial (agentic_sim.grasp_trials; trial: extras such as the grasp-map cell)."""
@@ -253,7 +294,10 @@ class RealArm:
                              "method": self.plush_method if plush else "program",
                              "source": (trial or {}).get("source", "task-server"),
                              **{k: v for k, v in (trial or {}).items() if k != "source"},
-                             **{k: info[k] for k in ("plan", "outward_mm") if k in info}}, self.args.trial_log)
+                             **{k: info[k] for k in ("plan", "outward_mm", "held_by") if k in info},
+                             **({"look": self.last_look} if getattr(self, "last_look", None) else {}),
+                             **({"seen": {k: info["at"][k] for k in SEEN_KEYS if k in info["at"]}}
+                                if plush and isinstance(info.get("at"), dict) else {})}, self.args.trial_log)
         info.pop("at", None)
         return ok, info
 
@@ -299,12 +343,38 @@ class RealArm:
         held, err = self.eps.grasp_plush(plan)
         self.where = "lift"
         self.plush_grasp_z = plan["xyz"][2]
-        if err or held is None or held < plan["held_pct"]:
+        ok = not err and held is not None and held >= plan["held_pct"]
+        # a squeezed soft toy reads 9.8-11 %: the D455 decides. Closed on nothing (under close_pct + PLUSH_EMPTY_PCT)
+        # is a miss whatever the D455 sees (12/04: three empty closes at 8.3 % counted held, the arm hid the toy).
+        empty = held is not None and held < plan["close_pct"] + PLUSH_EMPTY_PCT
+        if not err and held is not None and not empty and held < plan["held_pct"] + PLUSH_UNSURE_PCT:
+            phase and phase("check")
+            still = self._plush_on_table(det)
+            if still is not None:
+                ok, info["held_by"] = not still, "d455"
+        if not ok:
             phase and phase("retreat")
             self.placer.set_grip(OPEN_PCT, "張開")
             self.rest(open_gripper=True)
             return False, info | {"reason": err or "missed", "gripper_pct": held}
         return True, info | {"gripper_pct": round(float(held), 1)}
+
+    def _plush_on_table(self, det, near_m=0.04):
+        """At the lift: is the plush still on the table where it was taken (a miss)? The arm and what hangs in the
+        gripper are left out by the arm segments; a held plush is not on the table. None when the D455 gives nothing."""
+        from agentic_sim.real_d455 import open_aligned
+        from agentic_sim.real_plush import scene
+        arm = self.model.segments(self.driver.read())
+        try:
+            read, _, stop = open_aligned(self.args.serial)
+            try:
+                bgr, depth = read()
+            finally:
+                stop()
+        except RuntimeError:
+            return None
+        plushes = scene(bgr, depth, self.cam, self.quads, arm=arm)[1]
+        return any(math.hypot(p["x"] - det["x"], p["y"] - det["y"]) <= near_m for p in plushes)
 
     def put_back(self, phase=None):
         """Holding at the lift (a grasp-map trial): put it down where it was taken, open, home."""
@@ -472,6 +542,19 @@ class RealArm:
     def gripper_open(self) -> bool:
         return float(self.driver.target.get("gripper", 0.0)) >= 25.0
 
+    def layout(self) -> dict:
+        """Trays (corners on the rim plane, mount m), beige slots P1-P4 and the plush slot P0, the safe grasp zone:
+        the chat page draws the table to scale from these (12/02)."""
+        trays = {t: np.round(self.cam.on_plane(np.asarray(q, float), 0.023)[:, :2], 4).tolist()
+                 for t, q in self.quads.items()}
+        slots = [{"name": f"P{i + 1}", "xy": [round(x, 4), round(y, 4)]} for i, (x, y) in enumerate(self.slots)]
+        slots.append({"name": "P0", "xy": [round(v, 4) for v in self.plush_slot]})
+        z = self.zone or {}
+        zone = {"phi_deg": np.asarray(z.get("phi_deg", []), float).round(2).tolist(),
+                "r_safe_m": np.asarray(z.get("r_safe_m", []), float).round(4).tolist(),
+                "r_min_m": float(z.get("r_min_m", 0.0))} if z else None
+        return {"trays": trays, "slots": slots, "zone": zone, "pan": [float(v) for v in self.pan_xy]}
+
     def reachable(self, xy) -> bool:
         from agentic_sim.real_place import GRASP_M, HOVER_M, OPEN_PCT
         if not self.in_zone(self.zone, xy[0], xy[1]):
@@ -598,6 +681,19 @@ def main(argv=None) -> int:
         with real_devices(args.config, "right", leader=False) as (_, follower, refs, hz):
             arm = RealArm(args, follower, refs, hz, term)
             try:
+                try:
+                    shift = arm.tray_shift_mm()
+                    moved = {t: d for t, d in shift.items() if d > TRAY_MOVED_MM}
+                    if moved:
+                        names = "、".join(f"{ {'pink': '粉盤', 'beige': '米盤'}.get(t, t)} {d} mm" for t, d in moved.items())
+                        term.say(f"⚠ 托盤跟 TRAYS 記錄的位置不一樣：{names}。放置點會放歪。"
+                                 f"推回原位（tools/lab_day.sh overlay），或重拍 reference + trays 後 rig-save。")
+                        if term.choose("c 照樣開始／n 離開", {"c": "照樣開始", "n": "離開"}) != "c":
+                            return 0
+                    else:
+                        term.say(f"托盤位置檢查：{shift} mm，跟 TRAYS 一致")
+                except Exception as error:  # noqa: BLE001 - a check only: the task can still start
+                    term.say(f"托盤位置檢查略過（{error}）")
                 session = RealSession(arm, log=term.say, event_log=args.events, standby_after=args.standby_after)
                 serve(session, RealHandler(session), port, log=term.say, term=term)
             finally:

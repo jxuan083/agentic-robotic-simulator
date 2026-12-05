@@ -1,96 +1,126 @@
 # Agentic Robotic Simulator
 
-2026 台灣機器人挑戰賽（TRC）SO-101 單臂積木分揀專案。目標是用同一個 repo 串起模擬、實機示範、ACT 與改單流程。
+2026 台灣機器人挑戰賽（TRC）決賽作品「Agentic 互動分揀助手」：一支 SO-101 單臂，聽懂中文訂單，從粉盤挑出指定的方塊或玩偶，放進米盤，缺料時回問操作者。
 
-從 repo 根目錄執行 `uv run tools/sim.py` 開啟模擬選單。鍵鼠操作可用 Isaac Sim 或 MuJoCo；「錄示範」會啟動 Isaac，「檢查上一筆示範」從磁碟讀回資料。環境設定見 [模擬入口](docs/sim-server.md)，抓前定位另有[兩引擎的重播指令](docs/wrist-alignment.md)。
+這個 repo 包含：
+- **實機決賽系統**：聊天網頁、任務執行器、實機任務伺服器、D455 偵測與程式夾取。
+- **兩個賽前開發工具**：
+  - `grasp-refine`：開發物件的夾法；
+  - `rig-setup`：換場地、換手臂時重新校正。
+- **模擬環境**：Isaac Sim 與 MuJoCo，用來驗證流程、比較夾法參數。
 
-實機（SO-101 右臂）的決賽流程是「聊天網頁 → 任務執行器 → 實機任務伺服器」，接手先讀 [docs/real-task.md](docs/real-task.md)。換場地或換手臂時的設定步驟寫在 `.claude/skills/rig-setup/SKILL.md`；夾取參數的迭代方式見 [docs/grasp-refine.md](docs/grasp-refine.md)。11/25 的採集決定見 [docs/real-progress.md](docs/real-progress.md)，設備與錄製指令見 [docs/real-teleop.md](docs/real-teleop.md)。
-
-## 競賽流程規劃
+## 系統概觀
 
 ```mermaid
 flowchart LR
-    S[設備與場景設定] --> T[遙操作採集]
-    T --> D[資料檢查與分割]
-    D --> TR[訓練／再訓練 ACT]
-    TR --> I[自主推論與評估]
-    I --> DG[DAgger 人工修正]
-    DG -->|修正資料| D
-    I -->|新政策評估後| C[新舊政策比較]
-    C --> A[Agent 任務執行]
+    subgraph 賽前開發
+        GR[grasp-refine<br/>示範與失敗紀錄 → 改寫夾法<br/>MuJoCo 比較 → 人核准]
+        RS[rig-setup<br/>手臂自走拍攝 → 擬合相機位姿<br/>方塊對準 → 定位補償]
+    end
+    subgraph 現場執行
+        C[聊天網頁<br/>打字或語音] --> L[語言模型<br/>解析訂單]
+        L --> E[任務執行器<br/>需求帳本、缺料回問]
+        E --> A[實機任務伺服器<br/>D455 選料、程式夾取、核對交付]
+    end
+    GR --> K[技能庫：方塊、玩偶]
+    RS --> K
+    K --> A
+    A -. 夾取紀錄 .-> GR
 ```
 
-各階段設計為可獨立執行。實機資料轉檔與 ACT 訓練已有入口（[docs/real-training.md](docs/real-training.md)）；決賽的方塊和玩偶改用程式技能夾取（11/30 決定），ACT 保留為選項。Agent 只在最上層呼叫已驗證的技能。
+- **夾取用程式，不用端到端模型**：方塊和玩偶的夾法都寫成程式（Code as Policy）。程式直接用 D455 座標，可以指定「最左那顆藍色」或放進第幾格；換手臂時只要重新校正，夾法照樣沿用。
+- **物件和場地分開處理**：
+  - `grasp-refine` 只管「這個物件怎麼夾」；
+  - `rig-setup` 只管「這支手臂、這張桌子的座標」，用方塊求出的補償由所有夾取技能共用。
+- **ACT 保留為選項**：實機資料轉檔、ACT 訓練與模擬評估都有工具，決賽不使用。
 
-## 設計重點
+## 快速開始
 
-- **共用任務核心，分開後端**：Isaac Sim 與 MuJoCo 共用場景設定；實機任務伺服器講同一套 `task_*` 協定（聊天加 `--backend real`），另有不接硬體的模擬桌面供測試與彩排。
-- **決賽用程式技能**：方塊和玩偶的夾取由程式完成，參數用成功率地圖和人工示範迭代；手臂與場地的誤差由一組方塊對準補償（`CORR`）統一處理，所有夾取技能共用。ACT 經 adapter 接入，保留為選項，並預留 Diffusion Policy、π0.5 等替代政策。
-- **操作輸入共用一個介面**：模擬端先用 keyboard／mouse 操作末端（EE），再接實體 SO-101 leader，controller 最後。
-- **場地與任務分開**：已提供 `lab_current_minimal`、`lab_20261120` 與 `lab_20261125`（決賽配置：11/25 盤位、停放位起始、徑向夾爪）；`competition_draft` 待場地量測。
-- **DAgger 規劃**：人工接管 → 修正資料保存 → 檢查 → 明確納入再訓練 → 同條件比較新舊政策。
-- **依賴環境分開**：同一 repo，模擬端、訓練端、實機執行端可使用各自的 Python 環境。
+| 要做的事 | 入口 | 說明 |
+|---|---|---|
+| 實機決賽流程 | `tools/lab_day.sh task-server`、`tools/lab_day.sh chat-web` | [docs/real-task.md](docs/real-task.md) |
+| 換場地、換手臂 | `.claude/skills/rig-setup/SKILL.md` | 手臂自走拍攝、相機位姿、托盤框、方塊補償、演練驗收 |
+| 開發或調整夾法 | `tools/lab_day.sh grasp-map`、`.claude/skills/grasp-refine/SKILL.md` | [docs/grasp-refine.md](docs/grasp-refine.md) |
+| 模擬選單 | `uv run tools/sim.py` | Isaac Sim 或 MuJoCo 鍵鼠操作、錄示範、讀回；見 [docs/sim-server.md](docs/sim-server.md) |
+| 模擬加聊天的整單流程 | `uv run tools/lab.py` | [docs/lab-entry.md](docs/lab-entry.md) |
 
-## 目前狀態
+## 目前狀態（2026-12-05）
 
-| 項目 | 狀態 |
+| 項目 | 實測 |
 |---|---|
-| 模擬操作與錄製 | 兩個引擎均可鍵鼠控制 EE、進入全螢幕工作區與錄製視窗 MP4。Isaac 另可錄製含雙相機與關節資料的示範 episode，供離線讀回。 |
-| 聊天與整單執行 | `tools/lab.py` 啟動實驗室模擬與聊天。LLM 解析訂單和回答，執行器管理需求帳本。MuJoCo 決賽缺料整單（改色／等補料）的選料與缺料複查改用相機，12 次驗收與聊天主秀都通過；抓取為腳本技能，交付核對仍讀模擬真值。[決賽整單](docs/finals-shortage.md) |
-| 抓前定位 B | 獨立基準。MuJoCo 主測首次 233/234、含一次重抓 234/234，相鄰紅塊 21/24。Isaac 三場開啟單次 Z 補償後均通過懸停門檻並提起近顆。[方法與重播](docs/wrist-alignment.md) |
-| 實機整單（決賽） | 聊天網頁（打字或語音）下單 → 任務執行器 → 實機任務伺服器控制 SO-101 右臂。方塊用程式夾取，放進米盤 P1–P4；決賽演練夾取 12/01、12/02 都是 12/13，每顆約 28 秒。柴犬玩偶也用程式夾取，依坐、斜、躺選夾法；12/02 實機 p2 只有 5/10（坐 2/2），決賽第二幕改用干擾色情境，玩偶坐姿留作加演。聊天頁有語音、腕部相機畫面、展示模式；實驗室這台的模型服務用 Ollama 的 qwen3.5，決賽語句表 63/65。[實機整單](docs/real-task.md)、[玩偶](docs/plush.md) |
-| 實機場地設定 | 換場地或換手臂照 rig-setup 步驟做：D455 位姿多起點擬合、托盤外框、4 顆方塊對準求補償 `CORR`。相機有沒有動看 ArUco 標記像素，D455 深度漂移逐幀以桌面校正。[夾取迭代](docs/grasp-refine.md) |
-| 實機資料與 ACT | 停放位 ⇄ 起姿固定路線、leader 自動交接、從停放位錄取放示範與自動採集；LeRobot 轉檔與 ACT 訓練已有入口。玩偶 ACT 在 MuJoCo 研究過（25 筆示範 50/50），決賽不使用。[實機訓練](docs/real-training.md)、[採集決定](docs/real-progress.md) |
+| 實驗室手臂決賽演練（不經聊天） | 夾取 12/13（兩天各一輪），每顆約 28 秒 |
+| 比賽手臂（Jetson Thor，練習場地，12/04） | 照 rig-setup 重新校正後，方塊 20 次下爪夾起 19 次 |
+| 玩偶程式夾取（實驗室手臂，夾法版本 p5） | 獨立夾取：坐姿 2/3、後傾 3/3、側躺 5/6；聊天任務坐姿確認交付 4/7 |
+| 聊天語意（qwen3.5 9B Q4_K_M） | 決賽語句 186/186，隨機決賽組合 100/100；Thor 本機每句回應 2.2–3.1 秒 |
 
-各階段的現況與待辦見 [docs/status.md](docs/status.md)。
+各項的細節、待驗項目與限制見 [docs/status.md](docs/status.md)。
 
-## 執行環境角色
+## 執行環境
 
 | 角色 | 用途 |
 |---|---|
-| 實機執行端 | 連接 SO-101 follower／leader 與相機，執行實機採集、推論與 DAgger 驗證 |
-| 模擬端 | 執行 Isaac Sim 或 MuJoCo 場景、keyboard／mouse 遙操作與模擬評估；以實體 leader 操作時，leader 接在執行模擬的同一台電腦 |
-| 訓練端 | 執行 ACT 等政策訓練與離線評估 |
+| 實機執行端 | 連接 SO-101、D455 與腕部相機，執行聊天網頁、任務伺服器與校正工具（比賽時是 Jetson Thor） |
+| 模擬端 | Isaac Sim 或 MuJoCo 場景、鍵鼠遙操作、夾法參數的模擬比較 |
+| 訓練端 | ACT 訓練與模擬評估（保留的選項） |
 
-程式可在任何開發環境撰寫；涉及硬體的行為須在實機執行端驗證。機器專屬設定、原始校正與大型資料不進 repo，repo 只放範本、格式與版本說明（見 [docs/architecture.md](docs/architecture.md#設定與資料的存放)）。
+各角色使用各自的 Python 環境。機器專屬設定、原始校正檔與大型資料不進 repo；repo 只放程式、範本與資料格式，見 [docs/architecture.md](docs/architecture.md#設定與資料的存放)。
 
 ## 文件
 
+**實機決賽**
+
 | 文件 | 內容 |
 |---|---|
-| [docs/architecture.md](docs/architecture.md) | 系統分層、後端、控制權、模組與環境劃分 |
-| [docs/interfaces.md](docs/interfaces.md) | 設定規格、命令契約、leader 輸入 adapter、技能結果 |
-| [docs/scenes-and-tasks.md](docs/scenes-and-tasks.md) | 資產、場地配置、任務定義與量測需求 |
-| [docs/teleop-data-training.md](docs/teleop-data-training.md) | 遙操作、episode 資料、檢查與分割、ACT 訓練 |
-| [docs/real-teleop.md](docs/real-teleop.md) | 單臂／雙臂實機 CLI、可攜 episode、離線讀回與假硬體接管 |
-| [docs/real-task.md](docs/real-task.md) | 實機整單：任務伺服器、技能替換、模型服務、驗證狀態、鍵盤操作（實機接手先讀） |
-| [docs/plush.md](docs/plush.md) | 決賽柴犬玩偶：規格、模擬模型與 ACT 研究、實機偵測與程式夾取 |
-| [docs/grasp-refine.md](docs/grasp-refine.md) | 程式技能的示範引導迭代：成功率地圖、讀示範、改參數 |
-| [docs/real-progress.md](docs/real-progress.md) | 11/25 的實機採集決定：停放位／通道位、資料錄法 |
-| [docs/real-training.md](docs/real-training.md) | 實機資料轉 LeRobot 與 ACT 訓練（訓練端） |
-| [docs/real-dagger.md](docs/real-dagger.md) | 實機自動收資料與失敗時人工接手（設計） |
+| [docs/real-task.md](docs/real-task.md) | 實機整單：任務伺服器、模型服務、托盤與格位、操作方式（實機先讀這份） |
+| [docs/grasp-refine.md](docs/grasp-refine.md) | 夾法開發：成功率地圖、示範、模擬比較與上機實測 |
+| [docs/plush.md](docs/plush.md) | 柴犬玩偶：規格、偵測、三種姿態的夾法、模擬研究 |
+| [docs/chat-layer.md](docs/chat-layer.md) | 中文聊天層：模型服務、意圖規則、聊天網頁、語意測試 |
+| [docs/task-executor.md](docs/task-executor.md) | 需求帳本與任務執行器：改單、缺料、交付核對 |
+| [docs/agent.md](docs/agent.md) | Agent 與執行器的分工 |
 | [docs/station-bringup.md](docs/station-bringup.md) | 比賽手臂與 Jetson Thor 上機檢查 |
-| [docs/inference-dagger-evaluation.md](docs/inference-dagger-evaluation.md) | 自主推論、DAgger 閉環、再訓練比較與評估 |
-| [docs/agent.md](docs/agent.md) | Agent、任務執行器、需求帳本與缺料流程 |
-| [docs/finals-shortage.md](docs/finals-shortage.md) | MuJoCo 決賽整單：中途缺料、改色或等補料，相機選料與複查、場景事件、驗收批次與聊天主秀 |
-| [docs/task-executor.md](docs/task-executor.md) | 需求帳本與任務執行器的實作、改單規則、驗收場景（#5） |
-| [docs/chat-layer.md](docs/chat-layer.md) | 繁中聊天層：模型服務、意圖規則、語句表與完整對話驗收（#7） |
-| [docs/lab-scene-cameras.md](docs/lab-scene-cameras.md) | 實驗室單臂場景（2026-11-20 配置）、D455／腕部相機視角、相機位姿推算與實機對照 |
-| [docs/lab-entry.md](docs/lab-entry.md) | 一鍵入口 `tools/lab.py`、聊天視窗、常駐相機畫面、腕部鏡頭變形、競賽流程驗收（#11） |
-| [docs/perception.md](docs/perception.md) | RGB 積木實例分割、顏色估計、追蹤 ID、CLI 與微調說明 |
-| [docs/random-blocks.md](docs/random-blocks.md) | 隨機積木數量、顏色與合法初始位置；啟動／Reset 抽樣與 seed 重現 |
-| [docs/remote-desktop.md](docs/remote-desktop.md) | 瀏覽器桌面啟動 Isaac 與 host 隔離環境 MuJoCo |
-| [docs/operator-workspace.md](docs/operator-workspace.md) | 全螢幕操作工作區（M）、相機格原圖／標註、UI FPS／RTF／感知年齡、右欄畫面錄影、效能對照（#16） |
-| [docs/demo-capture.md](docs/demo-capture.md) | 模擬示範採集：錄製指令、資料格式與單位、讀回與三個時刻、人工示範驗收（#13） |
-| [docs/isaac-ee-teleop.md](docs/isaac-ee-teleop.md) | Isaac Sim 最小場景與 keyboard／mouse EE 操作：環境、啟動、操作、驗收、已知問題 |
-| [docs/sim-server.md](docs/sim-server.md) | 實驗設定檔、選單、主機端 uv 環境、模擬伺服器控制協定 |
-| [docs/wrist-alignment.md](docs/wrist-alignment.md) | 抓前定位 B、MuJoCo 基準、Isaac 單次 Z 補償重播與 ACT 接手條件 |
+
+**系統設計**
+
+| 文件 | 內容 |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | 系統分層、後端、控制權、環境劃分 |
+| [docs/interfaces.md](docs/interfaces.md) | 設定規格、命令格式、技能結果 |
+| [docs/scenes-and-tasks.md](docs/scenes-and-tasks.md) | 場景、場地配置與任務定義 |
+| [docs/perception.md](docs/perception.md) | 模擬端積木分割、顏色估計與追蹤 |
+
+**模擬**
+
+| 文件 | 內容 |
+|---|---|
+| [docs/sim-server.md](docs/sim-server.md) | 實驗設定檔、選單、模擬伺服器協定 |
+| [docs/isaac-ee-teleop.md](docs/isaac-ee-teleop.md) | Isaac Sim 場景與鍵鼠末端操作 |
+| [docs/mujoco-backend.md](docs/mujoco-backend.md) | MuJoCo 安裝、模型與入口 |
+| [docs/cross-engine-comparison.md](docs/cross-engine-comparison.md) | Isaac 與 MuJoCo 的同軌跡比較 |
+| [docs/lab-entry.md](docs/lab-entry.md) | 模擬實驗室一鍵入口與聊天視窗 |
+| [docs/finals-shortage.md](docs/finals-shortage.md) | MuJoCo 決賽整單：中途缺料、改色或等補料 |
+| [docs/lab-scene-cameras.md](docs/lab-scene-cameras.md) | 實驗室場景與 D455、腕部相機視角 |
+| [docs/wrist-alignment.md](docs/wrist-alignment.md) | 抓前定位（模擬） |
 | [docs/finals-alignment-benchmark.md](docs/finals-alignment-benchmark.md) | 決賽配置的 MuJoCo 首次提起比較 |
-| [docs/mujoco-backend.md](docs/mujoco-backend.md) | MuJoCo 安裝、模型與模擬入口 |
-| [docs/status.md](docs/status.md) | 已完成／預計實作／待確認、可沿用資產與參考來源 |
+| [docs/random-blocks.md](docs/random-blocks.md) | 隨機積木的數量、顏色與初始位置 |
+| [docs/operator-workspace.md](docs/operator-workspace.md) | 全螢幕操作工作區與畫面錄影 |
+| [docs/remote-desktop.md](docs/remote-desktop.md) | 瀏覽器遠端桌面 |
 
-### VS Code Remote：瀏覽器操作
+**實機資料與 ACT（保留的選項）**
 
-執行 `docker/isaac/remote.sh run`，在 VS Code **Ports** 轉發 **6080**，開啟 `http://localhost:6080/vnc.html?autoconnect=1&resize=scale`。預設顯示隨機積木場景與即時八頂點預覽；詳見 [遠端桌面](docs/remote-desktop.md)。
+| 文件 | 內容 |
+|---|---|
+| [docs/real-teleop.md](docs/real-teleop.md) | 實機遙操作、錄製與離線讀回 |
+| [docs/real-progress.md](docs/real-progress.md) | 實機採集決定：停放位與起姿路線、示範錄法 |
+| [docs/real-training.md](docs/real-training.md) | 實機資料轉 LeRobot 與 ACT 訓練 |
+| [docs/real-dagger.md](docs/real-dagger.md) | 自動採集與人工接手 |
+| [docs/teleop-data-training.md](docs/teleop-data-training.md) | 遙操作資料、檢查與分割 |
+| [docs/inference-dagger-evaluation.md](docs/inference-dagger-evaluation.md) | 自主推論、接手與再訓練評估 |
+| [docs/demo-capture.md](docs/demo-capture.md) | 模擬示範採集與讀回 |
 
-開發與交接請見[開發規則](AGENTS.md)。
+**進度**
+
+| 文件 | 內容 |
+|---|---|
+| [docs/status.md](docs/status.md) | 完成項目、實測、待驗項目與參考來源 |
+
+開發規則見 [AGENTS.md](AGENTS.md)。

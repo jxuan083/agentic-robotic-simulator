@@ -90,9 +90,23 @@ def perturb(rig, cams, rng, mm, deg) -> dict:
     return {"dx_mm": round(float(dx), 1), "dy_mm": round(float(dy), 1), "dyaw_deg": round(float(dyaw), 1)}
 
 
-def trial(policy, scene, seed, video=None, noise=(0.0, 0.0)) -> dict:
+def program_trial(scene, seed, state) -> dict:
+    """The real program grasp (configs/real_plush.json) on the same layout as an ACT trial: the paired baseline."""
+    import sim_plush_states as S
+    layout = D.sample_layout(scene, np.random.default_rng(seed), state)
+    rig = SimRig(scene, layout)
+    plan, det = S.program_plan(rig, scene)
+    if plan is None:
+        return {"seed": seed, "success": False, "class": "not_detected", "layout": layout}
+    r = S.execute(rig, plan)
+    return {"seed": seed, "success": bool(r["success"]), "class": "success" if r["success"] else "failed",
+            "seen": det["state"], "part": plan.get("part"), "layout": layout,
+            **{k: r.get(k) for k in ("lift_mm", "slip_mm", "error")}}
+
+
+def trial(policy, scene, seed, video=None, noise=(0.0, 0.0), state="sitting") -> dict:
     rng = np.random.default_rng(seed)
-    layout = D.sample_layout(scene, rng)
+    layout = D.sample_layout(scene, rng, state)
     rig = SimRig(scene, layout)
     m, d, sc = rig.m, rig.d, rig.sc
     cams = D.Cameras(sc, D.scene_for(scene, layout)[0])
@@ -175,7 +189,8 @@ def trial(policy, scene, seed, video=None, noise=(0.0, 0.0)) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("checkpoint")
+    ap.add_argument("checkpoint", help="ACT pretrained_model directory, or 'program' for the real program grasp")
+    ap.add_argument("--state", choices=D.STATES, default="sitting", help="the plush's resting state in every trial")
     ap.add_argument("--scene", default=G.SCENE)
     ap.add_argument("--trials", type=int, default=50)
     ap.add_argument("--seed", type=int, default=900000)
@@ -189,13 +204,29 @@ def main(argv=None) -> int:
     ap.add_argument("--temporal-ensemble", type=float, metavar="COEFF",
                     help="predict every step and blend chunks (ACT temporal ensembling, e.g. 0.01)")
     a = ap.parse_args(argv)
+    scene = load(a.scene)
+    if a.checkpoint == "program":
+        results = []
+        for i in range(a.trials):
+            r = program_trial(scene, a.seed + i, a.state)
+            results.append(r)
+            print(f"[{r['class']}] seed {r['seed']}: seen {r.get('seen')}, lift {r.get('lift_mm')} mm", flush=True)
+        n = sum(r["success"] for r in results)
+        summary = {"checkpoint": "program", "state": a.state, "trials": len(results), "seed": a.seed,
+                   "success": n, "success_rate": round(n / len(results), 3),
+                   "classes": dict(Counter(r["class"] for r in results))}
+        print(json.dumps(summary, ensure_ascii=False))
+        if a.json:
+            Path(a.json).parent.mkdir(parents=True, exist_ok=True)
+            Path(a.json).write_text(json.dumps({"summary": summary, "trials": results}, ensure_ascii=False,
+                                               indent=1, default=str), encoding="utf-8")
+        return 0
     from agentic_sim.real_policy import ActPolicy
 
     import cv2
     policy = ActPolicy(a.checkpoint)
     set_execution(policy, a.n_action_steps, a.temporal_ensemble)
     cfg = policy.policy.config
-    scene = load(a.scene)
     results = []
     for i in range(a.trials):
         video = None
@@ -205,7 +236,7 @@ def main(argv=None) -> int:
             video = cv2.VideoWriter(str(Path(a.video_dir) / f"trial_{a.seed + i}.mp4"),
                                     cv2.VideoWriter_fourcc(*"mp4v"), D.FPS, (2 * w, h))
         t0 = time.monotonic()
-        r = trial(policy, scene, a.seed + i, video, tuple(a.cond_noise))
+        r = trial(policy, scene, a.seed + i, video, tuple(a.cond_noise), a.state)
         if video is not None:
             video.release()
         results.append(r)
@@ -213,7 +244,7 @@ def main(argv=None) -> int:
               f"slip {r['slip_mm']} mm, {len(r['layout']['blocks'])} blocks  ({time.monotonic() - t0:.0f} s)",
               flush=True)
     counts = Counter(r["class"] for r in results)
-    summary = {"checkpoint": a.checkpoint, "trials": len(results), "seed": a.seed,
+    summary = {"checkpoint": a.checkpoint, "state": a.state, "trials": len(results), "seed": a.seed,
                "chunk_size": cfg.chunk_size, "n_action_steps": cfg.n_action_steps,
                "temporal_ensemble": cfg.temporal_ensemble_coeff, "cond_noise": a.cond_noise,
                "success": counts.get("success", 0), "success_rate": round(counts.get("success", 0) / len(results), 3),

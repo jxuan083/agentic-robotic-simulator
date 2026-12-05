@@ -1,13 +1,17 @@
 # 介面與設定規格
 
-以下六種規格與命令欄位是整合提案。main 已有 YAML 場景與操作設定；現行模擬服務的命令格式見 [sim-server.md](sim-server.md)，技能結果實作見本文末節。
+這份文件列出各層之間約定的規格：設定檔分哪幾類、關節的表示法、控制命令與技能結果的欄位。給要接新後端、新輸入裝置或新技能的人。
+
+各項的實作狀態：
+- 已實作：`SceneSpec`（`configs/scenes/*.yaml`）、技能結果（見末節）、`task_*` 任務協定（模擬與實機共用，見[sim-server.md](sim-server.md)、[real-task.md](real-task.md)）。
+- 其餘的設定規格與命令欄位是整合規劃，目前沒有對應的獨立檔案格式。
 
 ## 設定規格
 
 | 規格 | 內容 |
 |---|---|
 | `RobotProfile` | 關節名稱與順序、單位、限制、夾爪映射、設備與校正引用（ID／版本，不含原始值） |
-| `SceneSpec` | 資產、桌面、托盤、基座、相機、光照、隨機種子；見 [scenes-and-tasks.md](scenes-and-tasks.md) |
+| `SceneSpec` | 資產、桌面、托盤、基座、相機、光照、隨機種子；見[scenes-and-tasks.md](scenes-and-tasks.md) |
 | `TaskSpec` | 需求、干擾事件、成功條件、重試規則 |
 | `InputProfile` | leader／keyboard／mouse／controller 的模式、映射與操作座標系 |
 | `RuntimeConfig` | backend、政策、模型服務、記錄位置、執行角色 |
@@ -18,7 +22,7 @@
 SO-101 單臂六個具名關節：`shoulder_pan`、`shoulder_lift`、`elbow_flex`、`wrist_flex`、`wrist_roll`、`gripper`。
 
 - 介面一律使用**具名**關節，只有政策或資料集需要向量時才按上列順序排列。
-- 既有實機程式以 LeRobot calibrated degrees 表示五個身體關節，夾爪為 0（關）–100（開）。這些值不是弧度，也不是模擬關節目標。
+- 實機程式以 LeRobot calibrated degrees 表示五個身體關節，夾爪為 0（關）–100（開）。這些值不是弧度，也不是模擬關節目標。
 - 由來源狀態變成模擬或實機目標，必須在接收端依 `RobotProfile` 完成方向、零位、單位、限幅與夾爪映射。度轉弧度只是其中一步。
 
 ## 命令契約
@@ -32,7 +36,7 @@ SO-101 單臂六個具名關節：`shoulder_pan`、`shoulder_lift`、`elbow_flex
 | `target` | 關節目標或 EE 目標（二擇一，標明座標系與單位） |
 | `gripper` | 夾爪目標（已映射到該 backend 的範圍） |
 
-命令時效所需的時間欄位，在實作議題中與輸入 adapter 一起決定。
+命令時效所需的時間欄位尚未決定，會和輸入 adapter 一起定。
 
 ### 本機必要行為
 
@@ -47,9 +51,9 @@ SO-101 單臂六個具名關節：`shoulder_pan`、`shoulder_lift`、`elbow_flex
 
 實體 SO-101 leader 與其操作的 Isaac Sim 在同一台電腦執行。leader 讀數經本機輸入 adapter 進入控制權層，與 keyboard／mouse 共用同一介面；其他電腦以 keyboard／mouse 操作各自的本機模擬。
 
-adapter 可在同一程序內直接讀取 leader，或在必要時使用本機程序間通訊；選擇留待實作議題討論，目前不另訂協定。
+adapter 可在同一程序內直接讀取 leader，或在必要時使用本機程序間通訊，不另訂網路協定。
 
-既有 `sinica.so101.leader.v1` JSONL 狀態格式可沿用於**錄製與重播**（無硬體的開發與回歸測試），不代表需要建立網路服務：
+`sinica.so101.leader.v1` JSONL 狀態格式可沿用於**錄製與重播**（無硬體的開發與回歸測試），不代表需要建立網路服務：
 
 | 要點 | 內容 |
 |---|---|
@@ -60,20 +64,23 @@ adapter 可在同一程序內直接讀取 leader，或在必要時使用本機�
 | 失效 | 讀取失敗不補造樣本 |
 | 工具 | 既有離線工具支援 `validate`、`emit-example`、`replay`；實機讀取需明確開啟 |
 
-待整合：現有格式以 `left`／`right` 雙臂為單位，單臂需加入 arm 選擇；接收端關節方向、零位與夾爪映射。
+限制：這個格式以 `left`／`right` 雙臂為單位，單臂使用時需加入手臂選擇；接收端的關節方向、零位與夾爪映射也要另外處理。
 
 ## 技能結果
 
-技能（幾何或政策）執行後回報給任務執行器：
+技能（幾何、程式或政策）執行後回報給任務執行器：
 
 | 欄位 | 說明 |
 |---|---|
 | `skill`、`params` | 技能名稱與參數（例如目標顏色、位置） |
 | `status` | `succeeded`／`failed`／`uncertain`／`cancelled` |
 | `failure_reason` | 抓空、掉落、選錯色、不可達、逾時、被接管等 |
-| `duration` | 各段耗時 |
-| `evidence` | 用於核對的觀察（影像引用、感知結果）；模擬真值另欄標示 |
+| `duration` | 總耗時；`phases` 另記各階段耗時 |
+| `evidence` | 用於核對的觀察（影像引用、感知結果） |
+| `holding` | 結束時手上的積木（沒有則為空） |
 
-需求帳本只在外部核對確認後才增加完成數量，技能自報成功不直接計入。
+需求帳本只在外部核對確認後才增加交付數量，技能自報成功不直接計入。
 
-模擬中的實作（#5）：`agentic_sim.task.skills.SkillResult`，另外記錄各階段耗時（`phases`）與結束時手上的積木（`holding`）；`evidence` 目前是模擬真值，標明 `"observation": "sim_truth"`。見 [task-executor.md](task-executor.md)。
+實作是 `agentic_sim.task.skills.SkillResult`，模擬與實機共用：
+- 模擬：`evidence` 是模擬真值，標明 `"observation": "sim_truth"`；相機模式下是相機的觀測。見[task-executor.md](task-executor.md)。
+- 實機（`agentic_sim.real_task.skills`）：`evidence` 是 D455 觀測結果（看到的物件、畫面是否清楚、看不清的原因）或硬體流程的錯誤訊息。見[real-task.md](real-task.md)。

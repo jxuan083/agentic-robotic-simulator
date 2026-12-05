@@ -77,27 +77,30 @@ class Placer:
         """speed: body-joint cap (deg/s) for these moves; None keeps the driver's play_speed."""
         self.driver, self.model, self.corr_at, self.on_move, self.speed = driver, model, corr_at, on_move, speed
 
-    def pose_for(self, xyz, yaw, seed, phase, grip):
+    def pose_for(self, xyz, yaw, seed, phase, grip, exact_yaw=False):
         """Joint target for the grasp centre at xyz (corrected for sag). The IK tilts only as much as the reach
         needs; for the low phases (grasp, place) the height then rises by TILT_RAISE_M * sin(tilt) so the low
-        finger clears the table. self.last_tilt / self.last_raise report what was used."""
+        finger clears the table. self.last_tilt / self.last_raise report what was used. yaw is a block yaw (the
+        fingers squared with it, within 45 deg of radial) unless exact_yaw: then the finger-opening direction itself
+        (the plush: a tram is not square)."""
         xyz = np.asarray(xyz, float)
         self.last_tilt, self.last_raise = 0.0, 0.0
-        reading, info = self._solve(xyz, yaw, seed, phase)
+        reading, info = self._solve(xyz, yaw, seed, phase, exact_yaw)
         if reading is not None and phase in ("grasp", "place"):
             tilt = float(info.get("tilt_deg", 0.0))
             if tilt > 3.0:
                 raise_m = TILT_RAISE_M * math.sin(math.radians(tilt))
-                lifted, info2 = self._solve(xyz + [0, 0, raise_m], yaw, reading, phase)
+                lifted, info2 = self._solve(xyz + [0, 0, raise_m], yaw, reading, phase, exact_yaw)
                 if lifted is not None:
                     reading, info = lifted, info2
                     self.last_raise = raise_m
             self.last_tilt = float(info.get("tilt_deg", 0.0))
         return None if reading is None else reading | {"gripper": float(grip)}
 
-    def _solve(self, xyz, yaw, seed, phase):
+    def _solve(self, xyz, yaw, seed, phase, exact_yaw=False):
         for tilt in (TILT[phase], FAR_TILT):   # far blocks (r > ~0.30 m) need the gripper tilted more
-            reading, info = self.model.hover(xyz + self.corr_at(xyz), yaw, seed, tilt)
+            solve = self.model.solve_yaw if exact_yaw else self.model.hover
+            reading, info = solve(xyz + self.corr_at(xyz), yaw, seed, tilt)
             if reading is not None:
                 return reading, info
         return None, {}

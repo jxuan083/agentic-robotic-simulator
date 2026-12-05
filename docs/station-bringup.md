@@ -1,26 +1,29 @@
-# 比賽手臂上機檢查：Jetson Thor + 比賽用 SO-ARM101
+# 新電腦與新手臂的上機檢查：Jetson Thor + 比賽用 SO-ARM101
 
-在工作坊只用 Thor 和比賽手臂（沒有 global camera，也不是比賽場地），量決賽前需要的東西：
-- Thor 能不能跑我們的程式；
-- 比賽手臂的校正與關節映射；
-- 馬達與腕相機規格。
+這份文件是接上一台新電腦和一支新手臂時的檢查清單，用在比賽平台（Jetson Thor）與比賽用 SO-ARM101。它只需要電腦和手臂，不需要 D455 和比賽場地，用來確認：
+- 這台電腦能不能跑本 repo 的程式；
+- 手臂的校正與關節映射是否正確；
+- 馬達與腕部相機的規格。
 
-場地相關的項目留到比賽現場再做，包括停放位、路線和 D455 位姿。
+和場地有關的項目（停放位、路線、D455 位姿、托盤、補償 `CORR`）在場地上照 `.claude/skills/rig-setup/SKILL.md` 做。
 
-先讀 repo 根目錄的 `AGENTS.md`。另外：
-- 不推到 main；
-- 不改 `src/`；
-- 全程扭力關，不開扭力。
+全程唯讀：不開扭力、不改程式。每一步的輸出存到同一個紀錄目錄，最後整個帶回開發機比對。
+
+## 實測結果（比賽手臂、Jetson Thor，練習場地，2026-12-04）
+
+- 程式在 Thor 上可執行：實機任務伺服器、聊天網頁與本機模型 Qwen3.5-9B Q4（每句回應 2.2–3.1 秒）。
+- 比賽手臂的關節零點和實驗室手臂不同：手肘約+3.7°、腕俯仰約+2.9°。
+- 照 `rig-setup` 重新校正後，方塊 20 次下爪 19 次夾起。
 
 ## 0. 取得程式
 
 ```bash
-git clone -b feat/real-teleop-record-replay https://github.com/jxuan083/agentic-robotic-simulator.git
-cd agentic-robotic-simulator && git log --oneline -1
-mkdir -p handoff/thor-$(date +%y%m%d)
+git clone https://github.com/jxuan083/agentic-robotic-simulator.git
+cd agentic-robotic-simulator && git log --oneline -1     # 記下使用的版本
+export OUT=outputs/bringup-$(date +%y%m%d); mkdir -p $OUT
 ```
 
-## 1. Thor 系統（唯讀）→ `system.txt`
+## 1. 系統資訊（唯讀）→ `$OUT/system.txt`
 
 ```bash
 uname -a; cat /etc/nv_tegra_release; dpkg -l | grep -E 'nvidia-jetpack|cuda-toolkit' | head
@@ -28,7 +31,7 @@ python3 -V; df -h ~; free -h; nproc
 ls -l /dev/serial/by-id/ /dev/v4l/by-path/ 2>&1; lsusb
 ```
 
-## 2. 環境 → `env.txt`
+## 2. 環境 → `$OUT/env.txt`
 
 **實驗室版本**（照這組裝）：
 
@@ -44,7 +47,7 @@ ls -l /dev/serial/by-id/ /dev/v4l/by-path/ 2>&1; lsusb
 
 **安裝**：
 - 用 aarch64 的 conda/mamba 或 uv 建立環境。
-- torch 要用 Thor／JetPack 對應的 CUDA wheel（NVIDIA 或 jetson-ai-lab 的）。
+- torch 要用 Thor／JetPack 對應的 CUDA wheel（NVIDIA 或 jetson-ai-lab 提供的）。
 - 裝不起來時，改用 Python 3.12 或 lerobot 最新版。記下實際版本和錯誤。
 
 **驗證**：
@@ -55,7 +58,7 @@ $PY -c "import lerobot, scservo_sdk, numpy, cv2, torch; print(lerobot.__version_
 $PY -c "import torch,time; x=torch.randn(4096,4096,device='cuda'); torch.cuda.synchronize(); t=time.time(); [x@x for _ in range(20)]; torch.cuda.synchronize(); print('matmul ms', (time.time()-t)/20*1000)"
 ```
 
-## 3. 馬達（唯讀）→ `motors.txt`
+## 3. 馬達（唯讀）→ `$OUT/motors.txt`
 
 ```bash
 export FOLLOWER_PORT=/dev/serial/by-id/<比賽手臂>   # 第 1 節的列表
@@ -75,9 +78,9 @@ port.closePort()
 PY
 ```
 
-實驗室 follower 是 6 顆同型號的 STS3215（model 777），12 V 供電。若比賽手臂型號或電壓不同，之後的速度上限要調。
+實驗室 follower 是 6 顆同型號的 STS3215（model 777），12 V 供電。若新手臂的型號或電壓不同，速度上限要另外調。
 
-## 4. LeRobot 校正 → 校正檔與 `offsets.txt`
+## 4. LeRobot 校正 → 校正檔與 `$OUT/offsets.txt`
 
 **校正**：
 
@@ -88,7 +91,7 @@ lerobot-calibrate --robot.type=so101_follower --robot.port=$FOLLOWER_PORT --robo
 1. 照 LeRobot 文件擺到中間姿勢，按 Enter。
 2. 逐軸轉滿全程，按 Enter。
 
-**複製校正檔**：把 `~/.cache/huggingface/lerobot/calibration/robots/so_follower/wowrobo_follower.json` 複製到 handoff 目錄。
+**複製校正檔**：LeRobot 把校正存在 `~/.cache/huggingface/lerobot/calibration/robots/so_follower/wowrobo_follower.json`，複製一份到 `$OUT`。
 
 **印出偏移**：
 
@@ -101,7 +104,7 @@ $PY -c "import sys,json; sys.path.insert(0,'src'); from agentic_sim.real_kinemat
 ## 5. 關節映射檢查 → `samples.jsonl`
 
 ```bash
-tools/lab_day.sh joints      # 唯讀，用上面的 PY / FOLLOWER_PORT / FOLLOWER_ID
+tools/lab_day.sh joints      # 唯讀，用上面的 PY / FOLLOWER_PORT / FOLLOWER_ID；存到 outputs/<日期>-joints/
 ```
 
 **讀數與座標系**：
@@ -110,7 +113,7 @@ tools/lab_day.sh joints      # 唯讀，用上面的 PY / FOLLOWER_PORT / FOLLOW
 
 **存檔方式**：手扶穩後輸入標籤，按 Enter 存一筆。
 
-### 5a 方向（不存檔）
+### 5a. 方向（不存檔）
 
 | 動作 | `EE(calib)` 應該 |
 |---|---|
@@ -118,13 +121,13 @@ tools/lab_day.sh joints      # 唯讀，用上面的 PY / FOLLOWER_PORT / FOLLOW
 | 往前伸 | x 變大 |
 | 抬高 | z 變大 |
 
-### 5b 桌面點
+### 5b. 桌面點
 
 **擺法**：夾爪閉合、垂直朝下，指尖輕觸桌面。依序在近、遠、左、右、左前、右前各存一筆。
 
 **標籤**：`table_1` … `table_6`。
 
-### 5c A4 四角（可選）
+### 5c. A4 四角（可選）
 
 **擺法**：
 1. 一張 A4 紙橫放在手臂前方，紙的中心約在手臂前方 20 cm。
@@ -154,7 +157,7 @@ PY
 
 **不通過時**：不改程式，記下讀數並拍照（俯視、側視）帶回。
 
-## 6. 腕相機（有裝才做）→ `wristcam.txt`
+## 6. 腕部相機（有裝才做）→ `$OUT/wristcam.txt`
 
 ```bash
 v4l2-ctl --list-devices; v4l2-ctl -d <dev> --list-formats-ext
@@ -162,11 +165,11 @@ v4l2-ctl --list-devices; v4l2-ctl -d <dev> --list-formats-ext
 
 記下：
 - 型號與 USB ID；
-- by-path 路徑；
+- by-path 路徑（同型號相機的識別碼可能重複，用 by-path 區分）；
 - 640×480 MJPG 下可用的幀率。
 
 拍照：
-- 用腕相機拍一張畫面，夾爪張開；
+- 用腕部相機拍一張畫面，夾爪張開；
 - 用手機拍相機在夾爪上的安裝位置，正面、側面各一張。
 
 ## 7. 收尾
@@ -175,9 +178,10 @@ v4l2-ctl --list-devices; v4l2-ctl -d <dev> --list-formats-ext
 tools/lab_day.sh torque      # 每軸扭力都要是 0
 ```
 
-在 handoff 目錄寫一頁 `README.md`：
+在紀錄目錄寫一頁 `README.md`：
 - 通過的項目；
 - 不通過的項目；
-- Thor 上實際的版本。
+- 這台電腦上實際的套件版本；
+- 使用的程式版本（第 0 節）。
 
-把整個 handoff 目錄打包成 `thor-<YYMMDD>.zip`，帶回實驗室機器，放在 `AllenHZL/`。
+把整個紀錄目錄（連同第 5 節的 `samples.jsonl`）打包帶回開發機。

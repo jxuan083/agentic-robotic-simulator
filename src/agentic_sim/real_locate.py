@@ -163,6 +163,19 @@ def locate(image, quads=None):
             "tray_source": "fixed reference quads" if quads else "detected in this frame"}
 
 
+def quad_shift_mm(cam, saved: dict, now: dict) -> dict:
+    """Per tray in both: the median distance (mm, on the table) from a saved corner to the nearest corner now. A moved
+    tray moves every corner; one corner found off (12/04: a cable over the pink tray's near corner, 30 mm) does not."""
+    import numpy as np
+    out = {}
+    for t in saved:
+        if t in now:
+            a = cam.on_plane(np.asarray(saved[t], float), 0.0)[:, :2]
+            b = cam.on_plane(np.asarray(now[t], float), 0.0)[:, :2]
+            out[t] = round(float(np.median([np.min(np.hypot(*(b - p).T)) for p in a])) * 1000)
+    return out
+
+
 def reference_quads(image, require=tuple(TRAYS), outer=False):
     """Tray corners from a clean frame (no hands or arm over the trays), to reuse for the whole session.
     outer: refit each frame on the tray's outer rim (outer_quad); the colour frame alone can sit on the floor edge."""

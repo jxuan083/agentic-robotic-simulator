@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scripted park rounds: the program grasps, records the same episode format as the human demonstrations, places,
-and resets the trays itself (docs/real-dagger.md stages 2 and 5; the leader takeover is not wired yet: a failure stops
-the loop for the operator).
+and resets the trays itself (docs/real-dagger.md stages 2 and 5). After a failed grasp the operator can record a leader demonstration of the
+same target (m; --no-takeover turns it off).
 
   tools/lab_day.sh auto            # lerobot env; ROUNDS=<n> (default 5), SEED=<n>
 
@@ -161,10 +161,19 @@ def snapshot(read, cam, quads, frames=6, plushes=None, arm=None):
         toys.append(found)
     seen, toys = seen[3:], toys[3:]
     if plushes is not None:
-        for p in toys[-1]:
+        # 12/04 evening: the plush only from the last frame; a frame that missed it made a delivered plush "gone" from
+        # the beige tray. Now like the blocks: seen in at least half of the frames (each frame's nearest within 3 cm)
+        anchors = []
+        for t in toys:
+            for p in t:
+                if not any(math.hypot(a["x"] - p["x"], a["y"] - p["y"]) < 0.03 for a in anchors):
+                    anchors.append(p)
+        for p in anchors:
             same = [min(t, key=lambda q: math.hypot(q["x"] - p["x"], q["y"] - p["y"])) for t in toys if t]
-            same = [q for q in same if math.hypot(q["x"] - p["x"], q["y"] - p["y"]) < 0.015]
-            m = dict(p)
+            same = [q for q in same if math.hypot(q["x"] - p["x"], q["y"] - p["y"]) < 0.03]
+            if len(same) * 2 < len(toys):
+                continue
+            m = dict(same[-1])
             for k in ("x", "y", "z_top"):
                 m[k] = float(np.median([q[k] for q in same]))
             m["yaw"] = float(np.angle(np.exp(2j * np.array([q["yaw"] for q in same])).mean()) / 2) % math.pi
@@ -258,8 +267,8 @@ class Episodes:
     def __init__(self, driver, placer, rng):
         self.driver, self.placer, self.rng = driver, placer, rng
 
-    def _pose(self, xyz, yaw, phase, grip):
-        return self.placer.pose_for(np.asarray(xyz, float), yaw, self.driver.target, phase, grip)
+    def _pose(self, xyz, yaw, phase, grip, exact_yaw=False):
+        return self.placer.pose_for(np.asarray(xyz, float), yaw, self.driver.target, phase, grip, exact_yaw)
 
     def grasp(self, block, perturb=None, outward_mm=0.0):
         """Start pose (or anywhere above the trays) -> over the block [-> via an offset point] -> grasp -> close ->
@@ -295,18 +304,21 @@ class Episodes:
     def grasp_plush(self, plan):
         """Program grasp of the plush (agentic_sim.real_plush.grasp_plan): in from above at plan hover_z, straight
         down, close, lift to plan lift_z and hold. self.put_back_path keeps (low, hover) for put_back.
-        Returns (gripper reading after the lift, None) or (None / reading, reason)."""
+        Returns (gripper reading after the lift, None) or (None / reading, reason). The plan yaw is the finger-opening
+        direction as planned: until 12/04 it went through the block IK, which turns the fingers to within 45 deg of
+        radial (a square block), so a tram lying along the radial was gripped along its length (12/04 side and tilted:
+        4/4 held within 45 deg of radial, 0/6 beyond; the 12/02-12/03 tilted "jaw 90 deg off" too)."""
         c, yaw, grip = np.asarray(plan["xyz"], float), plan["yaw"], plan["open_pct"]
-        hover = self._pose([c[0], c[1], plan["hover_z"]], yaw, "hover", grip)
-        low = self._pose(c, yaw, "grasp", grip)
+        hover = self._pose([c[0], c[1], plan["hover_z"]], yaw, "hover", grip, True)
+        low = self._pose(c, yaw, "grasp", grip, True)
         if hover is None or low is None:
             return None, "IK 無解"
-        above = self._pose([c[0], c[1], max(CARRY_Z, plan["hover_z"] + 0.02)], yaw, "above", grip)
+        above = self._pose([c[0], c[1], max(CARRY_Z, plan["hover_z"] + 0.02)], yaw, "above", grip, True)
         self.placer.move(([above] if above is not None else []) + [hover], ("起姿", "玩偶上方"))
         self.placer.move([low], ("玩偶上方", "夾取高度"))
         self.put_back_path = (low, hover)
         self.placer.set_grip(plan["close_pct"], "閉合")
-        up = self._pose([c[0], c[1], plan["lift_z"]], yaw, "hover", plan["close_pct"])
+        up = self._pose([c[0], c[1], plan["lift_z"]], yaw, "hover", plan["close_pct"], True)
         if up is None:
             return float(self.driver.read()["gripper"]), "抬起 IK 無解"
         self.placer.move([up], ("夾取高度", "抬起"))

@@ -130,7 +130,9 @@ cases:
   - {group: pick, preset: empty, text: 我要左上角那顆紅色, expect: send, command: {cmd: task_order, mode: add, counts: {red: 1}, pick: {color: red, ref: top_left}}}
   - {group: pick, preset: reds4, text: 拿最左邊的紅色積木給我, expect: send, command: {cmd: task_order, mode: add, counts: {red: 1}, pick: {color: red, ref: leftmost}}}
   - {group: pick, preset: reds4, text: 離手臂最近的那顆紅的, expect: send, command: {cmd: task_order, mode: add, counts: {red: 1}, pick: {color: red, ref: nearest}}}
-  - {group: pick, preset: reds4, text: 我要右下角那顆紅色, expect: clarify}
+  # 12/04 (Thor practice field): a near tie is no longer asked back, and a named block out of reach becomes the
+  # reachable one the same words mean (TaskExecutor._take_pin)
+  - {group: pick, preset: reds4, text: 我要右下角那顆紅色, expect: send, command: {cmd: task_order, mode: add, counts: {red: 1}, pick: {color: red, ref: bottom_right}}}
   - {group: pick, preset: reds4, text: 我要左上角那顆紫色, expect: reject}
   - {group: pick, preset: reds4, text: 中間那顆紅色給我, expect: clarify}
   - {group: pick, preset: reds4, text: 我要最左邊那顆, expect: clarify, about: color}
