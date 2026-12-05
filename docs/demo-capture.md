@@ -1,6 +1,8 @@
 # 模擬示範採集與讀回（Isaac Sim，單臂）
 
-操作者在 Isaac Sim 的 `lab_20261120` 場景，用既有的 keyboard／mouse EE 操作，從粉色儲存盤抓起指定顏色的積木，放進米色目標盤。這段過程會被錄成一筆 episode，可以從磁碟重新讀回檢查（#13）。範圍只到模擬採集與讀回；實機串接、轉成 LeRobot dataset、ACT 訓練與 DAgger 留給後續 issue。
+本文件給要在模擬中錄製示範、或讀回檢查模擬示範的人。操作者在 Isaac Sim 的 `lab_20261120` 場景，用 keyboard／mouse EE 操作，從粉色儲存盤抓起指定顏色的積木，放進米色目標盤；這段過程錄成一筆 episode，可以從磁碟讀回檢查。
+
+這是學習政策（ACT）路線的資料工具，屬保留的選項：決賽的方塊與柴犬玩偶都用程式夾取，不使用模擬示範。範圍只到模擬採集與讀回；模擬示範目前沒有轉成 LeRobot 資料集的工具，實機資料的轉換與 ACT 訓練見 [real-training.md](real-training.md)，柴犬玩偶的 MuJoCo 示範另見 [plush.md](plush.md)。
 
 場景見 [lab-scene-cameras.md](lab-scene-cameras.md)，操作方式見 [isaac-ee-teleop.md](isaac-ee-teleop.md)。
 
@@ -64,7 +66,7 @@ DISPLAY=:1 docker/isaac/run.sh /isaac-sim/python.sh scripts/isaac_ee_teleop.py \
 - **參數**：
   - `--block_colors`：每顆積木的顏色，必填，用來辨認目標積木。
   - `--target_color`：要抓的顏色，預設是第一顆積木的顏色。
-  - `--record_hz`：錄製頻率，預設 20 Hz，和實驗室錄製的控制頻率相同。
+  - `--record_hz`：錄製頻率，預設 20 Hz（實機停放位輪次示範用 30 Hz）。
 - **開始**：場景載入、兩台相機都送出第一張影像後開始錄。手臂會先從實驗室休息姿態移到操作起點（約 1.3 秒），這段也在資料裡。
 - **成功時自動結束**：目標積木曾離開儲存盤，之後停在米色盤內、夾爪命令為打開、持續 1 秒。終端機顯示 `episode ...: success` 和資料夾路徑。
 - **下一筆**：按 R（Reset）。積木回到原位，開始新的一筆。
@@ -87,7 +89,7 @@ DISPLAY=:1 docker/isaac/run.sh /isaac-sim/python.sh scripts/isaac_ee_teleop.py \
 
 ```
 outputs/demos/<YYYYmmdd_HHMMSS>_<顏色>/
-  manifest.json          場景、目標顏色、來源 sim、操作者、提交版本、相機內參、單位、托盤範圍、結果、幀數、時長
+  manifest.json          場景、目標顏色、來源 sim、操作者、程式版本、相機內參、單位、托盤範圍、結果、幀數、時長
   control.jsonl          每個錄製步一列：同一步的命令與狀態
   global/frames.jsonl    每張影像一列：{frame, rgb, step, t_sim, capture_ns}
   global/000000.png      D455 global，1280×720 RGB
@@ -100,7 +102,7 @@ outputs/demos/<YYYYmmdd_HHMMSS>_<顏色>/
 | 相機 | `model` | 內參 | 說明 |
 |---|---|---|---|
 | global | `pinhole` | fx = fy = 639.287，cx 640，cy 360 | 由 prim 的焦距與光圈換算。Omniverse 不支援主點偏移，所以主點在影像中心，和場景檔的實測 D455 值（fx 639.53、fy 639.05、cx 640.10、cy 369.29）不同 |
-| 腕部，`real` 模式 | `opencv_pinhole` | fx = fy = 400，cx 320，cy 240，`distortion_opencv` [−0.15, 0, 0, 0, 0] | RTX 的 OpenCV pinhole 鏡頭模型（`estimated`，由 11/20 實拍推算） |
+| 腕部，`real` 模式 | `opencv_pinhole` | fx = fy = 400，cx 320，cy 240，`distortion_opencv` [−0.15, 0, 0, 0, 0] | RTX 的 OpenCV pinhole 鏡頭模型（`estimated`，由 2026-11-20 實拍推算） |
 | 腕部，`pinhole` 模式 | `pinhole` | fx = fy ≈ 407.439，cx 320，cy 240，沒有畸變 | 場景的理想針孔視角 |
 
 **對齊方式**：
@@ -120,7 +122,7 @@ outputs/demos/<YYYYmmdd_HHMMSS>_<顏色>/
 | `command.joint_pos` | 同一步送給關節驅動的位置目標：5 個手臂關節加夾爪 | rad |
 | `state.joint_pos`／`state.joint_vel` | 量測的關節位置與速度（順序同上） | rad、rad/s |
 | `state.ee_pos` | 量測關節經正向運動學得到的夾爪中心 | m，mount frame |
-| `target`／`readback` | 上面命令與量測換成 LeRobot 單位（手臂度數，夾爪 % 開度），和實驗室錄製的欄位同名 | 換算是 provisional 的 Workshop 線性對應 |
+| `target`／`readback` | 上面命令與量測換成 LeRobot 單位（手臂度數，夾爪 % 開度），和實驗室錄製的欄位同名 | 換算是暫定的 Workshop 線性對應，尚未逐關節和實機核對 |
 | `blocks` | 每顆積木的顏色、位置、姿態（wxyz） | 模擬真值，m |
 | `source`、`paused`、`focused`、`ik_status` | 這一步的輸入來源（keyboard／mouse）、暫停、視窗焦點、IK 狀態 | — |
 | `images` | 這一步各相機的影像檔名 | — |
@@ -188,17 +190,14 @@ uv run --with matplotlib tools/read_episode.py outputs/demos/<episode> --figures
     - close < lift < release；
     - close 時積木在盤上，量測的夾爪在命令之後停在積木上（約 0.22 rad）；
     - release 時積木在米色盤正上方，結束時在米色盤內。
-  - 其餘幾筆是按 R 重來或中斷的未成功紀錄，只留在本機，不算示範。
-  - **內參補正**（2026-11-22）：
-    - 這兩筆錄製時，程式記的是場景檔的內參，不是實際渲染用的值。
-    - 已改成用修正後程式從 prim 讀出的值（同場景、同 `real` 模式），原值留在 `intrinsics_correction.previous`。
-    - 影像、控制列、提交版本與時間不變，重新讀回結果同上。
+  - 同一次操作中按 R 重來或中斷的未成功紀錄不算示範。
+  - **內參補正**：這兩筆的 manifest 原本記的是場景檔內參，已換成從 prim 讀出的實際渲染值（同場景、同 `real` 模式），原值留在 `intrinsics_correction.previous`；影像與控制列不變，重新讀回結果同上。
 - **內參與鏡頭模式**：同一場景用 `real` 和 `pinhole` 各錄一筆短的 episode。
   - manifest 分別記 400 px 加畸變係數，以及 407.439 px、沒有畸變。
   - 腕部影像也對得上：`real` 的托盤邊緣有桶形彎曲，`pinhole` 是直線。
 - **自動模式**：`--record` 搭配 `--trajectory` 或 `--task` 都在啟動前被拒絕，結束碼非零，沒有產生資料夾。
 
-### 共同入口（#16）
+### 共同入口
 
 模擬端實測，2026-11-22：
 
@@ -213,6 +212,6 @@ uv run --with matplotlib tools/read_episode.py outputs/demos/<episode> --figures
 ## 限制
 
 - 資料留在模擬端的 `outputs/`，不進 repo。
-- 影像存成逐幀 PNG；轉成 LeRobot dataset（影片、parquet）留給 ACT 的 issue。
+- 影像存成逐幀 PNG；沒有轉成 LeRobot 資料集（影片、parquet）的工具。
 - 積木位置與姿態是模擬真值，實機沒有對應欄位。
-- LeRobot 單位的換算沿用 provisional 的 Workshop 線性對應，要等逐關節實機核對。
+- LeRobot 單位的換算沿用暫定的 Workshop 線性對應，要等逐關節實機核對。

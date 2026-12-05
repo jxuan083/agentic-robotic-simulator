@@ -1,37 +1,44 @@
-# 遙操作、資料與訓練
+# 遙操作、資料與訓練：規劃與現況
+
+本文件說明本專案對遙操作輸入、示範資料欄位、資料檢查與政策訓練的規劃，以及各項目前做到哪裡。給要接手採集或訓練的人先看整體範圍。決賽的方塊與柴犬玩偶都用**程式夾取**；ACT 等學習政策是保留的選項，決賽不使用。實際的工具用法分別在：
+
+- 模擬示範錄製與讀回：[demo-capture.md](demo-capture.md)
+- 實機遙操作與示範錄製：[real-teleop.md](real-teleop.md)、[real-progress.md](real-progress.md)
+- 實機資料轉 LeRobot 與 ACT 訓練：[real-training.md](real-training.md)
+- 自動收資料與人工接手：[real-dagger.md](real-dagger.md)
 
 ## 遙操作
 
-`InputProfile` 與[共用命令契約](interfaces.md#命令契約)是介面規劃。各輸入目前的狀態如下。
+`InputProfile` 與[共用命令契約](interfaces.md#命令契約)是介面規劃。各輸入目前的狀態：
 
-| 順序 | 輸入 | 內容 | 狀態 |
-|---|---|---|---|
-| 1 | Keyboard／mouse（EE） | 鍵盤控制 XYZ 增量；滑鼠控制指定平面位置與高度；另有夾爪操作。經受限 IK 轉為關節目標 | 已在 Isaac 與 MuJoCo 實作，見[操作工作區](operator-workspace.md) |
-| 2 | SO-101 leader | leader 與模擬同機，經[本機輸入 adapter](interfaces.md#leader-輸入-adapter) 接入；接管與 reset 後對齊姿態 | 實機錄製在獨立整合分支；leader 操作模擬的 adapter 待接入 |
-| 3 | Controller | 接到相同輸入介面 | 型號與映射待確認 |
+| 輸入 | 內容 | 狀態 |
+|---|---|---|
+| Keyboard／mouse（EE） | 鍵盤控制 XYZ 增量；滑鼠控制指定平面位置與高度；另有夾爪操作。經受限 IK 轉為關節目標 | Isaac 與 MuJoCo 都已實作，見[操作工作區](operator-workspace.md) |
+| SO-101 leader | 實機：leader 直接帶 follower 錄示範，見 [real-teleop.md](real-teleop.md)。模擬：leader 與模擬同機，經[本機輸入 adapter](interfaces.md#leader-輸入-adapter) 接入 | 實機已可用；leader 操作模擬的 adapter 尚未接入 |
+| Controller | 接到相同輸入介面 | 型號與映射未定 |
 
 EE 操作原則：
 
 - 先固定可行的抓取方向，不要求 SO-101 達成任意六自由度姿態。
 - 明訂操作座標系（相對桌面或基座），寫入 `InputProfile`。
 - 不可達目標不執行；放開按鍵、視窗失焦或逾時停止增量。
-- 關節鍵盤模式僅作除錯，不取代 EE 操作。
+- 關節鍵盤模式只用於除錯，不取代 EE 操作。
 
 ## Episode 資料
 
-main 的 Isaac 錄製器保存原始 episode，可用 [read_episode.py 讀回](demo-capture.md)。轉成 LeRobot dataset 是後續訓練步驟。整理資料時應保留下列欄位：
+模擬端的 Isaac 錄製器與實機錄製都保存原始 episode，兩者格式相近（模擬見 [demo-capture.md](demo-capture.md)，實機見 [real-teleop.md](real-teleop.md#episode-檔案格式)）。轉成 LeRobot 資料集是訓練前的另一步。整理資料時保留下列欄位：
 
 | 欄位 | 說明 |
 |---|---|
 | 影像 | 各相機串流，名稱與 policy manifest 一致 |
 | 狀態／動作 | 實際關節狀態與命令動作，單位依 `RobotProfile` |
 | 時間 | 每幀時間戳 |
-| 控制來源 | 人工（leader／keyboard／mouse）或政策；既有 DAgger 以 `task_is_policy` 標記人工／政策幀 |
-| 環境來源 | `real` 或 `sim`；sim 與 real 資料使用不同命名空間 |
+| 控制來源 | 人工（leader／keyboard／mouse）、程式或政策；`task_is_policy` 標記人工與非人工幀 |
+| 環境來源 | `real` 或 `sim`；兩者使用不同命名空間 |
 | 版本 | 任務、場地、校正、政策版本 |
 | 結果 | 成功／失敗、失敗與修正原因 |
 
-隨機動作接線測試產生的資料不列為示範，不進訓練來源。
+隨機動作接線測試產生的資料不算示範，不進訓練來源。
 
 ## 檢查與分割
 
@@ -41,30 +48,28 @@ main 的 Isaac 錄製器保存原始 episode，可用 [read_episode.py 讀回](d
 - 對齊：影像與狀態時間對齊，動作單位與 `RobotProfile` 一致。
 - 標記：控制來源分布合理、成功／失敗標記完整。
 
-分割按**完整 episode** 與**未見配置**（例如未出現在訓練的積木位置或場地配置）進行，不在 episode 內切分。檢查結果與分割寫成資料 manifest（訓練／驗證清單與統計）。
+分割以**完整 episode** 與**未見配置**（例如沒出現在訓練中的積木位置或場地配置）為單位，不在 episode 內切分。檢查結果與分割寫成資料 manifest（訓練／驗證清單與統計）。實機資料的檢查由轉換工具與訓練資料版本工具完成，見 [real-training.md](real-training.md)。
 
-## 訓練
+## 訓練（保留的選項）
 
 | 項目 | 內容 |
 |---|---|
-| 主線 | ACT（LeRobot） |
-| 技能範圍 | 局部操作：對準、下降、夾取、抬起；接近與搬運放置由幾何技能負責 |
-| 輸入 | 腕部畫面中目標有一致相對位置；示範涵蓋多個關節狀態、盒內位置與姿態 |
-| 前處理 | 若加入目標裁圖或遮罩，訓練與推論同步設計 |
-| 首輪資料量 | 目標 120 筆完整抓放。紅、藍、黃每色各錄粉盤→米盤 20 筆、米盤→粉盤 20 筆；每回合隨機位置與桌面內轉角，DAgger 修正另計 |
+| 政策 | ACT（LeRobot）。決賽不使用，工具與資料保留 |
+| 技能範圍 | 局部操作：從起姿接近、對準、下降、夾取、抬穩；搬運與放置由程式負責 |
+| 輸入 | 關節狀態、global 與腕部影像；目標以 D455 座標條件（`observation.environment_state`）與 global 影像標記指定 |
+| 前處理 | 加入目標裁圖、遮罩或標記時，訓練與推論使用同一個函式 |
+| 資料 | 停放位輪次示範，只收粉盤 → 米盤；目標隨機，涵蓋 4→1 顆與同色干擾。第一版實機資料集 77 筆（人工 38、程式失敗後人工 7、程式夾取 32），見 [real-training.md](real-training.md#訓練資料版本) |
 | 產出 | checkpoint、policy manifest（資料 manifest、相機前處理、正規化、訓練參數） |
 
-實機首筆用 leader 人工定位，標記粗定位停穩、接手、閉爪、抬穩與實際顏色。從磁碟確認 D455 彩色與深度幀、深度單位與對齊、當天內參及相機到基座外參，並對回原始腕圖與同期關節。校正缺項記在批次，抓取示範符合條件即可照收。收齊後再做兩盤三色的實拍疊圖，有有效深度與外參才報基座座標。ACT 只訓練接手至抬穩的片段。
-
-標準 ACT 不預設理解顏色指令；顏色選擇由感知與任務執行器決定。
+標準 ACT 不理解顏色指令：要夾哪一顆由感知與任務執行器決定，再以座標條件和影像標記交給 ACT。
 
 ### 其他政策 adapter
 
 | 政策 | 定位 |
 |---|---|
-| Diffusion Policy | 預留 adapter；既有實機工作區有訓練設定 |
+| Diffusion Policy | 預留 adapter；LeHome（既有雙臂實機工作區）有訓練設定 |
 | π0.5 | 替代方案，可評估 fine-tune；完整抓取政策與局部 ACT 技能範圍不同，替換時需調整執行流程 |
-| Control Flow | 預留擴充，不是 ACT 基線的必要條件；接入時再取得對應程式與權重 |
+| Control Flow | 預留擴充，不是 ACT 的必要條件；接入時再取得對應程式與權重 |
 | RL | 進階項目 |
 
-既有實機工作區的資料與 checkpoint 來自雙臂衣物任務，不直接作為單臂積木政策或其訓練資料。
+LeHome 的資料與 checkpoint 來自雙臂衣物任務，不直接作為單臂積木政策或其訓練資料。

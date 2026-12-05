@@ -1,11 +1,13 @@
 # 操作工作區與時鐘（Isaac、MuJoCo）
 
-在模擬器裡按 M 進入全螢幕的操作工作區，再按一次回到原本的開發版面（#16）：
+這份文件給在模擬器裡做鍵鼠操作、錄示範或比較效能的人，說明全螢幕操作工作區的版面、相機格的原圖／標註切換、狀態欄的時鐘定義、畫面錄影，以及模擬端的驗收與效能數據。
+
+在模擬器裡按 M 進入全螢幕的操作工作區，再按一次回到原本的開發版面：
 - **中間**：連續的 3D 操作區，可以拖曳 EE 目標環。
 - **右欄**：目標顏色、目前任務、夾爪、畫面錄影與示範資料的狀態、時鐘；面板上有「Record screen」按鈕。
 - **下方**：global 和腕部兩台相機並排，每台可以在原圖和標註之間切換。
 
-兩個引擎各用原生的繪圖方式，畫面上的文字都是英文，因為 Kit 和 MuJoCo 的字型沒有中文字。錄示範的入口見 [demo-capture.md](demo-capture.md)，操作細節見 [isaac-ee-teleop.md](isaac-ee-teleop.md) 和 [mujoco-backend.md](mujoco-backend.md)。
+兩個引擎各用原生的繪圖方式。畫面上的文字都是英文，因為 Kit 和 MuJoCo 的字型沒有中文字。錄示範的入口見 [demo-capture.md](demo-capture.md)，操作細節見 [isaac-ee-teleop.md](isaac-ee-teleop.md) 和 [mujoco-backend.md](mujoco-backend.md)。
 
 ## 版面
 
@@ -21,7 +23,7 @@
 
 - **不影響的操作**：EE 拖曳、鍵盤、夾爪與 yaw 按鈕、暫停、Reset 都照常可用。切換版面不改相機和 teleop 狀態。
 - **Isaac 改積木數量時**：場景會重建，新的面板和相機 viewport 會在幾幀內放回同樣的版面，不會留下重複的視窗，鍵盤焦點仍在 3D 畫面。
-- **MuJoCo 的焦點**：感知第一次取圖時，會建立隱藏的離屏 GL 視窗，在 X11 上會搶走主視窗的焦點。原本要再點一下視窗，按鍵和拖曳才會恢復；現在建立後會自動把焦點拿回來。
+- **MuJoCo 的焦點**：感知第一次取圖時會建立隱藏的離屏 GL 視窗，在 X11 上會搶走主視窗的焦點。程式建立這個視窗後會自動把焦點交回主視窗，不必再點一下才能用按鍵和拖曳。
 
 ## 相機格：原圖／標註
 
@@ -51,20 +53,19 @@
 | 感知結果年齡 | 本機單調時間 − 取像時刻。估測晚完成時，仍以原本的取像時刻計算。沒有結果時顯示 `no result yet` |
 | 估測延遲 | 估測完成時刻 − 取像時刻 |
 
-- **錄製資料的時間軸**：episode 的 `step`、`t_sim`、原始影像與相機姿態的對應方式不變（見 [demo-capture.md](demo-capture.md)）。
+- **錄製資料的時間軸**：episode 的 `step`、`t_sim`、原始影像與相機姿態的對應方式見 [demo-capture.md](demo-capture.md)。
 - **自動注入腳本的時鐘**：
-  - **注入的按鍵**（移動、轉向、夾爪）依模擬時間推進：每幀前進一個控制步（1/60 模擬秒），不論畫面多快，同一段腳本命令的動作都相同。
-  - **人工鍵鼠**仍依主機時間計算，操作手感不變。
-  - **暫停**時不推進任何位移；恢復後也不會補上暫停期間的時間。
-  - **按住按鍵的 `hold`**，逾時（`timeout`）也以模擬秒數計算，所以不論多慢，按鍵命令的移動量都相同。
-  - **不按鍵的 `hold: []`**（等 UI 或感知），逾時仍以主機秒數計算。
-  - 物理動作之後的等待，改用模擬時間：
-    - `{settle: 秒數}`：模擬時間經過這麼久才進下一步；
-    - `hold` 的 `sim_timeout`：以模擬秒數計算逾時。
-  - UI 等待（`wait`、暫停期間）和服務逾時，仍用主機單調時鐘。
-  - **原本的問題**：腳本只靠主機時間等待。開了感知後模擬只跑真實時間的約 16%，夾爪還沒合上就已經檢查，抓取因此失敗。
-  - **改法**：`configs/capture/test_keyboard_yellow.yaml` 改成 `settle` 和 `sim_timeout`。
-  - **測試**：`tests/test_capture.py` 模擬「0.16 倍速」的情況，`settle` 版本通過、`wait` 版本如預期失敗。
+
+  | 動作 | 依哪個時鐘 |
+  |---|---|
+  | 注入的按鍵（移動、轉向、夾爪） | 模擬時間：每幀前進一個控制步（1/60 模擬秒），不論畫面多快，同一段腳本命令的動作都相同 |
+  | 按住按鍵的 `hold` 與它的 `timeout` | 模擬秒數，所以不論多慢，按鍵命令的移動量都相同 |
+  | 物理動作之後的等待：`{settle: 秒數}`、`hold` 的 `sim_timeout` | 模擬時間 |
+  | 不按鍵的 `hold: []`（等 UI 或感知）、UI 等待（`wait`、暫停期間）、服務逾時 | 主機單調時鐘 |
+  | 人工鍵鼠 | 主機時間，操作手感不變 |
+
+  - 暫停時不推進任何位移；恢復後也不會補上暫停期間的時間。
+  - 開感知後模擬可能只跑真實時間的約 16%。只靠主機時間等待的腳本，會在夾爪還沒合上時就檢查而判定抓取失敗；因此抓放腳本（例如 `configs/capture/test_keyboard_yellow.yaml`）用 `settle` 和 `sim_timeout`。`tests/test_capture.py` 以 0.16 倍速驗證：`settle` 版本通過，`wait` 版本如預期失敗。
 - **每秒紀錄**：`--metrics_log 路徑` 每秒寫一行 JSON（UI FPS、RTF、各相機的結果年齡與估測延遲），給效能對照用；`--metrics_run_id` 會寫進每一行。
 
 ## 畫面錄影（右欄）
@@ -91,17 +92,14 @@
     uv run tools/screen_video.py agent <--screen_video_dir 的目錄>
     ```
 - **平台**：
-  - 視窗錄影需要 X11 的視窗 id 和 shell 工具，所以只在有 X 顯示的 Linux 提供。
+  - 視窗錄影需要 X11 的視窗 id 和 shell 工具，所以只在有 X 顯示的 Linux 提供；Windows 原生的視窗錄影尚未提供。
   - 在 Windows、macOS 或沒有 `DISPLAY` 的環境：
     - 按鈕停用，顯示 `Screen video unavailable`；
     - 右欄寫明原因（`Screen video: not available on this platform (Windows)`）；
     - `tools/sim.py` 在終端機顯示「此平台未提供視窗錄影」，不會啟動錄影 helper；
     - 其他操作不受影響。
   - `ARS_SCREEN_VIDEO=off` 可以在 Linux 上模擬這個狀態。
-  - Windows 原生 MP4 錄影另案處理。
-- **獨立 CLI**：`tools/record_isaac_window.sh video 檔名.mp4` 照舊可用。另外可用 `ISAAC_WINDOW_ID` 指定視窗；收到 SIGINT／SIGTERM 時會結束目前片段並寫出檔案。
-  - 從腳本背景啟動（`cmd &`）時，SIGINT 會以「忽略」的狀態繼承下來，bash 的 trap 接不到。腳本會先以預設的 SIGINT 處理方式重新啟動自己一次，所以 `kill -INT` 一樣能停止錄影。
-  - 舊版遇到這種情況時，會一直錄到時間上限才結束。
+- **獨立 CLI**：`tools/record_isaac_window.sh video 檔名.mp4` 也可以單獨使用，可用 `ISAAC_WINDOW_ID` 指定視窗；收到 SIGINT／SIGTERM 時會結束目前片段並寫出檔案。從腳本背景啟動（`cmd &`）時，SIGINT 會以「忽略」的狀態繼承下來，所以腳本會先以預設的 SIGINT 處理方式重新啟動自己一次，`kill -INT` 一樣能停止錄影。
 
 ## 效能對照
 
@@ -131,11 +129,13 @@ uv run --with matplotlib tools/bench_workspace.py report  # outputs/bench/summar
     - 沒有有效 episode 時，報告寫「本次無可驗證 episode」，成功數為 0。
   - `--runs isaac_record_raw` 可以只跑指定的組合。
 
-結果見下節。
+結果見下一節。
 
 ## 驗收（模擬端，2026-11-22）
 
-以下都在模擬端的 GUI 實際執行。全部 242 項測試通過。
+以下都在模擬端的 GUI 實際執行，當時的自動測試 242 項全數通過。
+
+### 工作區與標註
 
 | 項目 | 結果 |
 |---|---|
@@ -143,6 +143,7 @@ uv run --with matplotlib tools/bench_workspace.py report  # outputs/bench/summar
 | Isaac 原本的專注模式（`focus_mode.yaml`，minimal 場景） | 10/10 |
 | MuJoCo 工作區（`operator_workspace_mujoco.yaml`） | 10/10：全螢幕、EE 拖曳、2 鍵只切換 wrist、暫停與 RTF、Reset 與焦點、鍵盤、退出 |
 | 故意延遲估測（`perception_delay.yaml`，`--perception-delay 3`） | 兩個引擎都 2/2：結果年齡 3.4–6.2 秒時，兩個相機格都顯示即時原圖並標示 `annotation too old`，沒有舊的框疊在新畫面上；狀態欄另外列出結果年齡和估測延遲 |
+| 感知出錯（`perception_fault.yaml`，`--perception-fault global:10:4`） | Isaac、MuJoCo 都 7/7：<br>• 出錯前兩格都顯示標註；<br>• global 的估測出錯的那一幀，最後一個有效結果還不到 2 秒，但格子已改回即時原圖並顯示 `perception error: ...`；<br>• wrist 維持標註；<br>• 2 秒後仍是原圖；<br>• 收到新的有效結果（較新的影格編號）才恢復標註 |
 
 ### 效能對照
 
@@ -162,25 +163,18 @@ uv run --with matplotlib tools/bench_workspace.py report  # outputs/bench/summar
 | Isaac 錄製 | 開感知並顯示標註 | 13.7 (12.6) | 0.23 (0.21) | 0.19／0.89 | 0.32／1.20 |
 
 - **Isaac**：主要成本在估測本身。只取圖幾乎不影響；開始估測後 UI FPS 和 RTF 約降一半；顯示標註只多一點。
-- **MuJoCo**：
-  - 修正前開感知只有 11–13 fps。原因是 `WristLens.render_size()` 每次取圖都在主執行緒重算全畫面反畸變，每次約 0.8 秒；只取圖時甚至只有 1.4 fps。
-  - 已加上快取（`agentic_sim/wrist_lens.py`）。修正前的數據留在證據的 `first_run/`。
-- **錄製共存**：錄製本身沒有出錯，兩筆 episode 讀回都完整。
-  - 上表是第二組（2026-11-22）的數據。當時開感知時抓取失敗，原因是注入的按鍵依主機時間移動：13 fps 時每幀約 6 mm，`until` 門檻被衝過頭，夾取時 y 偏了 4.6 mm。
-  - 第三輪改成注入按鍵依模擬時間移動後，開關感知的夾取位置完全相同，見下節。
+- **MuJoCo**：腕部畫面的反畸變對照表有快取（`agentic_sim/wrist_lens.py`）。沒有快取時，`WristLens.render_size()` 每次取圖都在主執行緒重算全畫面反畸變（每次約 0.8 秒），開感知只剩 11–13 fps，只取圖也只有 1.4 fps。
+- **錄製共存**：錄製本身沒有出錯，兩筆 episode 讀回都完整。表中這組數據是在注入按鍵仍依主機時間移動時量的：13 fps 時每幀約移動 6 mm，`until` 門檻被衝過頭，開感知那一回夾取時 y 偏了 4.6 mm 而抓取失敗。改成依模擬時間移動後，開關感知的夾取位置相同，見下表第一列。
 - **偶發**：Isaac 第一次跑錄製共存時，在開頭遇到一次 GPU crash（Vulkan）。同一組合重跑兩次都正常。
 
-## 驗收（第三輪，模擬端，2026-11-22）
-
-以下都在模擬端的 GUI 實際執行。證據（JSON、log、影片、截圖）保留在模擬端。
+### 模擬時間、只讀本次執行與畫面錄影
 
 | 項目 | 結果 |
 |---|---|
 | **注入按鍵依模擬時間**：<br>兩回都開示範錄製，同一場景、初始擺位與黃色抓放腳本（`test_keyboard_yellow.yaml`）；一回關感知，一回開估測與標註 | 兩回都抓起黃塊並放進米盤（episode 345／337 幀，讀回成功）：<br>• 關感知：UI 23.4 fps、RTF 0.39；<br>• 開感知：13.4 fps、0.22；<br>• 閉爪時的目標位置都是 (0.2327, 0.1573, 0.0273) m，實際 EE 都是 (0.2282, 0.1546, 0.0231) m，兩回差距小於 0.1 mm |
 | **暫停**（`script_sim_time.yaml`）：<br>Isaac 開感知 12.7 fps、不開 34.9 fps；MuJoCo 開感知 51.3 fps | 三組都 6/6：<br>• 0.5 模擬秒的按鍵在不同 fps 下移動距離相同（Isaac 41.3 mm，因為按鍵晚一幀生效；MuJoCo 40.0 mm）；<br>• 暫停 2 秒期間目標和模擬時間完全不動；<br>• 恢復後每幀最多一個控制步，沒有跳步 |
-| **感知出錯**（`perception_fault.yaml`，`--perception-fault global:10:4`） | Isaac、MuJoCo 都 7/7：<br>• 出錯前兩格都顯示標註；<br>• global 的估測出錯的那一幀，最後一個有效結果還不到 2 秒，但格子已改回即時原圖並顯示 `perception error: ...`；<br>• wrist 維持標註；<br>• 2 秒後仍是原圖；<br>• 收到新的有效結果（較新的影格編號）才恢復標註 |
-| **效能對照只讀本次執行**：<br>`--out outputs/r3/bench`，同一目錄跑兩次 `isaac_record_raw` | • 第一次：報告指向本次的成功 episode（345 幀，manifest 的 run id 相符）；<br>• 第二次在存檔前中止（40 秒逾時）：報告寫「本次無可驗證 episode」，成功數 0，沒有沿用第一次的路徑、幀數或成功結果；metrics 也只算本次的行 |
+| **效能對照只讀本次執行**：<br>同一個 `--out` 目錄跑兩次 `isaac_record_raw` | • 第一次：報告指向本次的成功 episode（345 幀，manifest 的 run id 相符）；<br>• 第二次在存檔前中止（40 秒逾時）：報告寫「本次無可驗證 episode」，成功數 0，沒有沿用第一次的路徑、幀數或成功結果；metrics 也只算本次的行 |
 | **畫面錄影**（`screen_video.yaml`，點右欄按鈕），Isaac、MuJoCo 各一回 | 兩個引擎都 6/6：<br>• 錄影中移動 EE、切全螢幕再切回，停止後得到同一支 MP4，從視窗大小切到全螢幕再切回都有畫面，只有模擬器視窗（Isaac 12.3 秒，MuJoCo 9.3 秒）；<br>• 停止後手臂仍可操作；<br>• 再錄一段是不同的檔案；<br>• 錄影中關閉模擬器，第三段也正常存檔 |
 | **錄示範加畫面錄影**（`test_keyboard_yellow_screen.yaml`） | 5/5：<br>• episode 先開始，再開始畫面錄影；<br>• 抓起後停止，MP4 的最後一幀正是剛抓起的時候；<br>• episode 繼續錄到放進米盤，成功，363 幀，放開在 MP4 停止後約 6.7 模擬秒；<br>• 入口的「檢查上一筆」和 `tools/read_episode.py` 讀回結果逐字相同；<br>• 錄到的影像是原始 RGB |
 | **錄影無法啟動** | 兩個引擎都 3/3：<br>• Isaac 沒有啟動 agent 時，右欄顯示 `helper not running`；<br>• MuJoCo 的錄影工具不存在時，右欄顯示 `failed - could not start: ...`；<br>• 兩者都沒有列出檔案，模擬器照常運作 |
-| **既有驗收回歸**（注入按鍵與按鍵 `hold` 逾時改用模擬時間之後） | `minimal_pick_place` 的全部情境（Isaac 11 個、MuJoCo 11 個）和兩個引擎的 `operator_workspace` 全部通過。<br>• Isaac 的 `robustness_keyboard` 原本用主機 5 秒逾時去推到可達邊界，模擬較慢時推不到；改成按鍵 `hold` 以模擬秒數逾時後，14/14 通過。<br>• Isaac 的 `keyboard_pick_place` 有一次因為視窗失焦丟掉按鍵；重跑時沒有失焦，8/8 通過。 |
+| **既有驗收回歸**（注入按鍵與按鍵 `hold` 逾時改用模擬時間之後） | `minimal_pick_place` 的全部情境（Isaac 11 個、MuJoCo 11 個）和兩個引擎的 `operator_workspace` 全部通過。<br>• Isaac `robustness_keyboard` 14/14：按鍵 `hold` 以模擬秒數逾時，模擬較慢時也能推到可達邊界。<br>• Isaac `keyboard_pick_place` 8/8：其中一次因視窗失焦丟掉按鍵，重跑時沒有失焦，通過。 |

@@ -1,23 +1,25 @@
 # 決賽配置的 MuJoCo 首次提起比較
 
-B 是這次選用的抓前定位方法。單獨執行、技能分層與跨引擎復現見 [腕部定位與 ACT 接手](wrist-alignment.md)。
+這份文件給想復現或比較抓前定位方法的人：在決賽的四顆方塊配置下，比較四種定位方法（A 全域 RGB 直抓、B 腕部 RGB 固定修正、C 腕部 RGB 擬合 Q、D 全域 RGB-D 直抓）在 MuJoCo 中的首次穩定提起率與時間。依這次比較，模擬端選用 B 作為抓前定位方法。結果是模擬成績；決賽實機流程用 D455 俯視相機與程式夾取，不使用這裡的腕部定位。B 的單獨執行、技能分層與 Isaac Sim 復現見 [腕部定位與 ACT 接手](wrist-alignment.md)。
 
-在 Windows 5060 專用 checkout 根目錄執行。以下命令沿用既有 5060 Python 環境和 Menagerie 模型。
+## 執行
+
+本輪在 Windows 原生環境執行（RTX 5060 筆電；結果檔名中的 5060 指這台機器）。在 repo 根目錄設定 Menagerie 模型目錄和 MuJoCo 環境的 Python：
 
 ~~~powershell
-$env:MENAGERIE_DIR = (Resolve-Path '..\5060-assets\mujoco_menagerie').Path
+$env:MENAGERIE_DIR = '<mujoco_menagerie 目錄>'
 $env:MUJOCO_GL = 'glfw'
-$python5060 = '..\agentic-robotic-simulator-5060\.venv-5060\Scripts\python.exe'
+$python = '<MuJoCo 環境的 python.exe>'
 
-& $python5060 tools/benchmark_finals_alignment.py --out outputs/finals_alignment_repro
+& $python tools/benchmark_finals_alignment.py --out outputs/finals_alignment_repro
 ~~~
 
-基準程式先訓練擬合 Q 策略，再用固定權重評估。--policy 可指定既有的權重檔。--smoke 使用另外兩組各三個場景的種子範圍。
+基準程式先訓練擬合 Q 策略，再用固定權重評估。`--policy` 可指定既有的權重檔；`--smoke` 使用另外兩組各三個場景的種子範圍；`--method B` 只評估 B。
 
 在原生視窗選用同一種四顆方塊配置，可執行下列命令。Reset 會依種子序列抽出下一組姿態。
 
 ~~~powershell
-& $python5060 scripts/mujoco_ee_teleop.py --scene configs/scenes/lab_20261120.yaml --random-blocks --random-config configs/random_blocks_finals.yaml --random-seed 73000
+& $python scripts/mujoco_ee_teleop.py --scene configs/scenes/lab_20261120.yaml --random-blocks --random-config configs/random_blocks_finals.yaml --random-seed 73000
 ~~~
 
 ## 場景與流程
@@ -31,13 +33,13 @@ $python5060 = '..\agentic-robotic-simulator-5060\.venv-5060\Scripts\python.exe'
 
 ## 結果檔
 
-- summary.json 記錄各路徑的成功數、失敗原因、配對結果、成功案例時間中位數，以及把失敗計至共同時間上限的全樣本平均。
-- trials.jsonl 記錄每個種子四顆的初始 XY/yaw、目標、注入偏差、各次感測估計、所選動作和時間。配對比較時使用同一列的四種結果。
-- training.jsonl 保存訓練場景、腕部估計與各動作的實際 MuJoCo 回饋。fitted_q_policy.npz 保存供第二次執行載入的策略係數。
+- `summary.json` 記錄各路徑的成功數、失敗原因、配對結果、成功案例時間中位數，以及把失敗計至共同時間上限的全樣本平均。
+- `trials.jsonl` 記錄每個種子四顆的初始 XY/yaw、目標、注入偏差、各次感測估計、所選動作和時間。配對比較時使用同一列的四種結果。
+- `training.jsonl` 保存訓練場景、腕部估計與各動作的實際 MuJoCo 回饋。`fitted_q_policy.npz` 保存供第二次執行載入的策略係數。
 
-## 本輪結果
+## 結果
 
-Windows 原生 MuJoCo 4.0.1 搭配 RTX 5060 Laptop GPU。訓練用種子 47000–47053，共 54 個場景、810 次動作路徑。四法評估共用 42 個保留場景（73000–73041，紅、藍、黃各 14 個）。
+Windows 原生 MuJoCo 4.0.1，RTX 5060 Laptop GPU。訓練用種子 47000–47053，共 54 個場景、810 次動作路徑。四法評估共用 42 個保留場景（73000–73041，紅、藍、黃各 14 個）。
 
 | 方法 | 首次穩定提起 | 成功案例中位數（模擬／主機秒） | 全樣本限制平均（模擬／主機秒） |
 | --- | ---: | ---: | ---: |
@@ -48,8 +50,8 @@ Windows 原生 MuJoCo 4.0.1 搭配 RTX 5060 Laptop GPU。訓練用種子 47000�
 
 全樣本限制平均把未成功抓取的場景計到 8 個模擬秒和 6 個主機秒。B、C 都救回 A 的 10 個失敗場景，兩者的唯一失敗同為藍色種子 73031，兩次腕部影像都未取得通過門檻的姿態。C 在 32 個場景選了額外抓點偏移，與 B 的成功場景完全相同。D 的深度在 42 個場景均可用，相較 A 多成功一個場景。加入擾動前的全域 XY 誤差中位數是 A 0.634 mm、D 0.478 mm。共用擾動後分別是 8.875 mm、9.084 mm。
 
-各次執行的輸出寫入指定的本機目錄。只有重跑完整比較時才需要重新訓練或載入擬合 Q 權重。
+各次執行的輸出寫入 `--out` 指定的目錄。只有重跑完整比較時才需要重新訓練或載入擬合 Q 權重：
 
 ~~~powershell
-& $python5060 tools/benchmark_finals_alignment.py --policy outputs/finals_alignment/fitted_q_policy.npz --out outputs/finals_alignment_abcd_repro
+& $python tools/benchmark_finals_alignment.py --policy outputs/finals_alignment/fitted_q_policy.npz --out outputs/finals_alignment_abcd_repro
 ~~~
