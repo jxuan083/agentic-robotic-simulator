@@ -22,7 +22,10 @@ of 7 blocks found, tops 28-35 mm (block 29.5), centres within 4 mm of the depth-
 
 from __future__ import annotations
 
+import json
 import math
+import os
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -50,6 +53,23 @@ COLOR_REF = {   # D455 median HSV, 11/26 night light: mean of the pink- and beig
     "red": (177, 220, 190), "orange": (10, 181, 213), "yellow": (21, 175, 206), "light_green": (36, 132, 155),
     "dark_green": (52, 143, 113), "cyan": (89, 196, 150), "blue": (100, 255, 160), "purple": (136, 78, 148),
 }
+
+
+def apply_palette(path=None) -> dict:
+    """A site palette (rig-setup's recognition check: another room's light and table shift the block colours):
+    {"red": [h, s, v], ...} from tools/d455_check.py --fit-palette, merged over COLOR_REF in place. D455_PALETTE=<json>
+    loads it at import, so every tool of this terminal (preview, task server, grasp map) classifies with it."""
+    path = path or os.environ.get("D455_PALETTE", "").strip()
+    if not path:
+        return COLOR_REF
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    for name, hsv in data.get("palette", data).items():
+        if name in COLOR_REF:
+            COLOR_REF[name] = tuple(float(x) for x in hsv)
+    return COLOR_REF
+
+
+apply_palette()
 MIN_SAT = 40
 MIN_VAL = 45
 COLOR_TOL = 1.0

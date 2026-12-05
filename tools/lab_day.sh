@@ -32,6 +32,7 @@
 #     collect      open the collection desk (empty-desk check first, then cards)
 #     recover      follower left holding with torque on: follow the route home and release
 #     d455         finals: live D455 blocks (colour, mount-frame mm, yaw, wrist turn); s saves, q quits
+#     d455-check   recognition check on saved d455 frames: --expect <colours, arm's left to right> [--plush state] [--fit-palette json]
 #     reach        finals: d455 + arm over a chosen block (park -> start -> hover, nudge, k logs the aim)
 #     task-server  the real arm behind the chat (tools/real_task_server.py; this terminal is the operator console);
 #                  FAKE_TABLE=blue,blue,red,yellow for a simulated table, STANDBY_AFTER=2 for the finals shortage step
@@ -72,7 +73,7 @@ if [[ -e "$RIG_FILE" ]]; then
     cur="${!k:-}"
     if [[ -z "$cur" ]]; then export "$k=$v"
     elif [[ "$cur" != "$v" ]]; then RIG_DIFF+=("$k=$cur（$RIG_FILE: $v）"); fi
-  done < <(grep -E '^(RIG_DATE|POSE|TRAYS|CORR)=' "$RIG_FILE")
+  done < <(grep -E '^(RIG_DATE|POSE|TRAYS|CORR|D455_WB|D455_PALETTE)=' "$RIG_FILE")
 fi
 PY="${PY:-$HOME/miniconda3/envs/lerobot/bin/python}"
 DATE="${LAB_DATE:-$(date +%y%m%d)}"
@@ -114,7 +115,7 @@ case "$step" in
   rig-save)
     # Record the rig values exported in this terminal as the ones every terminal uses (after d455-fit / trays / corr-fit)
     { echo "# rig values in use: tools/lab_day.sh rig-save $(date '+%F %T')"
-      for k in RIG_DATE POSE TRAYS CORR; do [[ -n "${!k:-}" ]] && echo "$k=${!k}"; done; } > "$RIG_FILE"
+      for k in RIG_DATE POSE TRAYS CORR D455_WB D455_PALETTE; do [[ -n "${!k:-}" ]] && echo "$k=${!k}"; done; } > "$RIG_FILE"
     cat "$RIG_FILE" ;;
   env)
     say "date $DATE  rig $RIG  layout $LAYOUT"
@@ -275,6 +276,11 @@ print("torque OFF on all joints" if off else "TORQUE STILL ON OR UNREADABLE — 
 sys.exit(0 if off else 1)
 PYEOF
     ;;
+  d455-check)
+    # rig-setup recognition check on frames saved from the d455 preview (key s): known blocks (--expect, arm's left to
+    # right) and plush state; --fit-palette <json> measures this site's colours (export D455_PALETTE=<json>, rig-save)
+    TRAY_ARG=(); [[ -e "$TRAYS" ]] && TRAY_ARG=(--trays "$TRAYS")
+    "$PY" tools/d455_check.py --pose "${POSE:-outputs/d455/pose_261125.json}" "${TRAY_ARG[@]}" "$@" ;;
   d455)
     TRAY_ARG=(); [[ -e "$TRAYS" ]] && TRAY_ARG=(--trays "$TRAYS")
     "$PY" tools/finals_reach.py preview --serial "$D455" "${TRAY_ARG[@]}" ${POSE:+--pose "$POSE"} ${CORR:+--corr "$CORR"} ${FOLLOWER_CAL:+--follower-id "$FOLLOWER_CAL"} "$@" ;;

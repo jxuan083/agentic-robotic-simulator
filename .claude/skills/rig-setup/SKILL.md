@@ -1,6 +1,6 @@
 ---
 name: rig-setup
-description: Set up or restore the real SO-101 rig after the D455, the trays, the table or the arm changed (practice room, finals venue, a bumped tripod, another SO-101) — arm and device check, camera levelling, camera pose fit from the arm, a new tray reference and corners, the sag correction CORR from a few aim checks, and a short finals drill that proves the grasps. Use when the user moves the camera or trays, arrives at a new site, swaps the arm, sees program grasps miss in one direction, or mentions d455-restore, d455-capture, d455-fit, overlay, trays, corr-fit, CORR, D455_WB, 相機調整, 擺放, 抓取補償, 練習場地, 場地還原, 換手臂.
+description: Set up or restore the real SO-101 rig after the D455, the trays, the table or the arm changed (practice room, finals venue, a bumped tripod, another SO-101) — arm and device check, camera levelling, camera pose fit from the arm, a new tray reference and corners, a recognition check of the blocks' colours and the plush's resting states under this site's light and table (white balance, a site colour palette, on-site threshold changes), the sag correction CORR from a few aim checks, and a short finals drill that proves the grasps. Use when the user moves the camera or trays, arrives at a new site, swaps the arm, sees program grasps miss in one direction, or mentions d455-restore, d455-capture, d455-fit, overlay, trays, d455-check, D455_PALETTE, corr-fit, CORR, D455_WB, 辨識檢查, 顏色認錯, 相機調整, 擺放, 抓取補償, 練習場地, 場地還原, 換手臂.
 ---
 
 # 實機場地設定（手臂、相機、托盤、夾取補償）
@@ -30,16 +30,29 @@ description: Set up or restore the real SO-101 rig after the D455, the trays, th
 | 1 | 操作者 | `d455-restore`（盤子先拿開，手臂在停放位） | 高度差 3 mm 內，兩個傾角 ±0.5° 內。**只調高度和傾角**：手臂相對桌面的位置換了場地就不同，水平位置和轉向交給第 2 步（實例：還原後還差 5°、4 cm，由第 2 步找到） |
 | 2 | 操作者確認空桌、開扭力，手臂自己拍，Agent 看結果 | 先教好路線（`route`）。桌面淨空（方塊拿開）。`d455-capture --auto --dry-run` 看預覽 `plan-*/plan.png`，點都落在兩個盤子區域；再 `d455-capture --auto`：停放位拍一張，手臂沿路線到起姿，自己走約 14 個點，每個停住才拍，最後回停放位解扭力（約 1 分鐘）。然後 `d455-fit`（試 15 個起點，約 7 分鐘） | 姿勢大多拍到（少於 8 個不會拍）；殘差中位數 ≤ 9 mm（比賽手臂實測 8.2–8.6 mm）；看輸出的「camera moved」：相機重裝或換場地，移了幾度、幾公分是正常的。輸出的位姿用 `export POSE=...`，再 `rig-save`。**殘差小不代表位姿對**，第 5 步的對準點才是驗收 |
 | 3 | 操作者擺盤子（空盤、手離開） | ArUco 標記 40/41/42 先貼死在桌上（盤外、手臂碰不到、畫面看得到，整場不動）。`locate`，拿它的 `rgb.png` 當這一套的參考影像：`echo <locate 資料夾>/rgb.png > outputs/current-reference.txt`（`overlay`、`d455-moved` 都讀它；沒寫的話 `d455-moved` 會跟舊場地比，一定顯示 moved），馬上跑一次 `d455-moved`。再 `export TRAYS=outputs/<新日期>-trays/trays.json` 後跑 `trays`（框在盤緣外側，有 `POSE` 時印出尺寸）和 `zone-image` | `d455-moved` 顯示 still、看到 3 張標記；`<新日期>-trays/annotated.png` 兩個框貼著盤緣外側，印出的尺寸接近登記尺寸（實測：實驗室粉盤差 ≤ 6 mm，米盤差 10–19 mm，照樣夾得到）；`overlay-zone.png` 米盤 P1–P4 都在橘色弧線內（不在就把米盤往手臂挪，重拍） |
-| 4 | 操作者擺方塊 | `RIG_DATE=<新日期> d455` | 每顆都認得、顏色對；離盤壁至少 1 cm（靠在斜壁上的方塊頂面傾斜，會被當雜訊）；尺量一顆，差 ≤ 5 mm。顏色錯（例如黃色被認成 light_green）就固定白平衡：`export D455_WB=5400` 再看一次（木紋桌面需要） |
+| 4 | 操作者擺方塊和玩偶，Agent 判讀、必要時現場改程式 | **辨識檢查**（見下一節）：`RIG_DATE=<新日期> d455` 預覽逐顆對照 | 方塊數對、每顆顏色對、玩偶三種擺法都判對；尺量一顆，差 ≤ 5 mm |
 | 5 | 操作者用鍵盤對準，Agent 擬合 | 先 `d455-moved` 確認相機沒被碰到。`RIG_DATE=<路線日期> reach`（`TRAYS` 已 export）：選方塊 → `g` → 用 `w/s a/d` 微調到夾爪正對方塊中心 → `l` 再用 `r/f` 校高度 → `k`。**先 4 顆**：兩個盤子各一近一遠。`q` 回停放位。然後 `corr-fit` | 「left with the new CORR」多數 ≤ 8 mm。改成 `export CORR=...`，再 `rig-save`。沒過、或兩個盤子結果差很多，再補 2–4 顆。記下總共用了幾顆 |
 | 6 | 操作者開 task-server，Agent 跑演練 | 先 `d455-moved` 確認相機沒被碰到。`RIG_DATE=<路線日期> LABEL=<版本> task-server`，再 `uv run tools/finals_drill.py --rounds 3` | 夾取 ≥ 9 成；夾空沒有集中在同一方向。集中的話回第 5 步，在那一區多對幾顆 |
+
+## 辨識檢查（第 4 步）
+
+換場地時燈光和桌面顏色不同，D455 的辨識可能和原場地不一樣。對準之前先確認，不對就現場改。
+
+1. 粉盤放決賽會用到的每種顏色各一顆（彼此至少 3 cm、離盤壁 1 cm），玩偶依序擺坐姿、斜傾、側躺。
+2. `RIG_DATE=<新日期> d455` 開預覽：每顆方塊顯示顏色和編號，玩偶顯示 `plush sitting／tilted／side`。逐顆對照實物。
+3. 不對時照順序處理，改完重開預覽再看：
+   1. 方塊數不對（盤緣、桌面被當成方塊，或少了一顆）：回第 3 步重框托盤，或重擺方塊；
+   2. 顏色不對：先換白平衡（白桌面 `unset D455_WB`，木紋桌面 `export D455_WB=5400`）；
+   3. 還是不對，或玩偶擺法判錯：Agent 現場改程式。按 `s` 存一張，讀印出的 HSV、色距、玩偶高度，改造成誤判的那一個值：方塊顏色在 `src/agentic_sim/real_d455.py` 的 `COLOR_REF`；玩偶擺法在 `src/agentic_sim/real_plush.py` 的 `SIDE_MAX_MM`、`SITTING_MIN_MM`、`TAN_TOP`；托盤顏色在 `src/agentic_sim/real_locate.py`。旁邊註明場地、日期、實測值，跑相關測試，回來後經使用者同意再提交。
+   - 也可以一次量整個場地的色表：存好畫面後 `tools/lab_day.sh d455-check <畫面> --tray pink --expect <從手臂看過去左到右的顏色> --fit-palette outputs/<新日期>-palette.json`，再 `export D455_PALETTE=<該檔>`、`rig-save`。
+4. 全部判對才進第 5 步。
 
 第 6 步的夾取都記進成功率地圖（版本名稱就是 `LABEL`）。接下來的優化照 `grasp-refine` skill 做。
 
 ## 判斷
 
 - **方塊時有時無、本來夾得到突然一直夾空**：先跑 `d455-moved`，看相機有沒有被碰到。沒動的話，多半是深度漂移：確認程式版本有桌面校正（`depth_scale` 會記在偵測結果裡）。
-- **顏色突然變差**（某個顏色認不到，顏色距離從 0.1–0.2 變成 0.4 以上）：檢查白平衡。D455 會記住上一次固定的白平衡；`D455_WB` 沒設時，程式會把自動白平衡打開。白桌面用自動，木紋桌面才用 5400。
+- **顏色突然變差**（某個顏色認不到，顏色距離從 0.1–0.2 變成 0.4 以上）：檢查白平衡。D455 會記住上一次固定的白平衡；`D455_WB` 沒設時，程式會把自動白平衡打開。白桌面用自動，木紋桌面才用 5400。燈光整個換了（例如比賽場地）就重做第 4 步的辨識檢查。
 - **夾空集中在某一個方向**（例如都偏外或偏同一側）：多半是補償或位姿的問題，回第 5 步，不是夾取參數的問題。
 - **放置後沒確認到**、**米盤某格被重複使用**、**粉盤的方塊時有時無**：先看相機和托盤框。
   - 第 3 步的框是否貼合盤緣；
@@ -59,7 +72,8 @@ description: Set up or restore the real SO-101 rig after the D455, the trays, th
 ## 報告
 
 最後給操作者一張表：
-- 手臂（follower id）、桌面、`D455_WB`；
+- 手臂（follower id）、桌面、`D455_WB`、`D455_PALETTE`；
+- 辨識檢查：顏色和玩偶擺法是否都判對；現場改了哪些程式的值（改前、改後、依據）；
 - 位姿殘差、相機相對起始位姿移了多少、挑中第幾個起點；
 - 托盤框和 P1–P4 的檢查結果；
 - 用了幾顆對準點；新舊 `CORR` 和每個對準點補償前、補償後的誤差（mm）；

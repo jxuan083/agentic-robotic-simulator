@@ -64,6 +64,11 @@ FAMILIES = (("sitting", 0.22), ("side", 0.30), ("tilted", 0.36), ("drop", 0.12))
 # stands on the tram's end, and past ~60 deg falls flat (a clear lean the p3 grasp handles). Only with --family (the
 # cases of the earlier studies stay the same); the state is tilted below 70 deg (the real D455 reads 84-86 mm high);
 # `report --tilt 30 75` keeps the part-way tilts.
+# tilt_rear (12/05, set by the operator against the 12/04 side video of a real tilted grasp): the toy fallen back about
+# 120 deg along the tram, the tram's tail and the dog's head on the tray (a triangle), the tram's number end up, the
+# dog's face up. tilt_up above is NOT this pose: seen only from the D455 above, a roll about the tram axis looked alike.
+# Rigid, it reads ~100 mm high (the soft real toy 84-91 mm); its state is tilted.
+REAR_RANGE = (110.0, 130.0)     # tilt_rear start fall (deg, about y, negative = back); sideways lean +-10
 TIP_RANGE = (30.0, 58.0)        # tilt_up start tip (deg) about the tram axis; --tip overrides
 R_RANGE = (0.17, 0.31)          # plush centre from the base (the real safe zone reaches 0.27-0.32 m)
 
@@ -94,6 +99,8 @@ def sample_case(i: int, seed: int, tray: dict, family: str | None = None) -> dic
     if family == "tilt_up":
         # the dog faces +Y (across the tram): tipped back = about the tram's long axis X, face up
         start = {"z": yaw, "x": float(rng.uniform(*TIP_RANGE)), "y": rng.uniform(-10, 10)}
+    elif family == "tilt_rear":
+        start = {"z": yaw, "y": -float(rng.uniform(*REAR_RANGE)), "x": float(rng.uniform(-10, 10))}
     elif family == "sitting":
         start = {"z": yaw, "x": rng.uniform(-8, 8), "y": rng.uniform(-8, 8)}
     elif family == "side":
@@ -110,7 +117,7 @@ def sample_case(i: int, seed: int, tray: dict, family: str | None = None) -> dic
         if R_RANGE[0] <= math.hypot(*xy) <= R_RANGE[1]:
             break
     roll = float(rng.uniform(0.004, 0.015))
-    if family == "tilt_up":
+    if family in ("tilt_up", "tilt_rear"):
         roll = float(rng.uniform(0.010, 0.025))
     return {"id": i, "seed": seed, "family": family, "start": start, "spot": [round(float(x), 4) for x in xy],
             "roll": roll, "friction": float(rng.uniform(0.7, 1.2)),
@@ -258,6 +265,8 @@ def run_case(case: dict, params: dict | None = None, k: int = 8) -> dict:
     tilt = math.degrees(math.acos(min(1.0, abs(float(R0[2, 2])))))
     if case["family"] == "tilt_up" and truth == "side" and tilt < 70:
         truth = "tilted"     # part way to the back: the real D455 reads it tilted (84-86 mm high, 12/03)
+    if case["family"] == "tilt_rear":
+        truth = "tilted"     # resting on the tram's tail and the dog's head: the real tilted pose
     rng = np.random.default_rng([case["seed"], case["id"], 7])
     bgr, depth = rig.render()
     sen = case["sensor"]
@@ -417,6 +426,93 @@ def cmd_report(a):
         Path(a.json).write_text(json.dumps(summ, ensure_ascii=False, indent=1))
 
 
+REPLAY_FAMILY = {"sitting": "sitting", "side": "side", "tilted": "tilt_rear"}
+HELD_PCT = 9.2                  # the real rule since 12/04: a closed jaw reading below this held nothing
+
+
+def real_trials(path: Path, labels: list, states: list | None = None) -> list:
+    """Real plush grasps of these version labels (outputs/grasp_trials.jsonl), each with its state and outcome."""
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        r = json.loads(line) if line.strip() else {}
+        st = (r.get("plan") or {}).get("state") or r.get("seen_state")
+        if r.get("object") != "plush" or r.get("version") not in labels or st not in REPLAY_FAMILY:
+            continue
+        if states and st not in states:
+            continue
+        ok = bool(r.get("success")) and float(r.get("gripper_pct", 99)) >= HELD_PCT
+        rows.append({"time": r["time"], "version": r["version"], "state": st, "xy": [r["x"], r["y"]], "real_ok": ok})
+    return rows
+
+
+def replay_cases(trials: list, n: int, seed: int, tray: dict, margin: float = 0.045) -> list:
+    """n simulated cases per real trial: the trial's state as its sim pose family, at the trial's spot (pulled inside
+    the sim tray by margin when the real tray sat elsewhere), heading and noise drawn per case."""
+    c, s = math.cos(tray["yaw"]), math.sin(tray["yaw"])
+    rot = np.array([[c, -s], [s, c]])
+    cases = []
+    for i, t in enumerate(trials):
+        local = rot.T @ (np.asarray(t["xy"], float) - tray["c"])
+        local = np.clip(local, -(tray["half"] - margin), tray["half"] - margin)
+        spot = [round(float(v), 4) for v in tray["c"] + rot @ local]
+        for j in range(n):
+            case = sample_case(i * n + j, seed, tray, REPLAY_FAMILY[t["state"]])
+            case["spot"], case["trial"] = spot, i
+            cases.append(case)
+    return cases
+
+
+def agreement(trials: list, rows: list) -> dict:
+    """Per real trial the simulated success rate at its spot; per state the real k/n, the sim rate and how often the
+    sim's majority call matches the real outcome."""
+    per = {}
+    for r in rows:
+        t = r["case"]["trial"]
+        res = (r.get("trials") or {}).get("p2")
+        if res is not None:
+            per.setdefault(t, []).append(bool(res["success"]))
+    out = {}
+    for i, t in enumerate(trials):
+        sims = per.get(i, [])
+        t["sim"] = [sum(sims), len(sims)]
+        d = out.setdefault(t["state"], {"real": [0, 0], "sim": [0, 0], "match": [0, 0]})
+        d["real"][0] += t["real_ok"]
+        d["real"][1] += 1
+        d["sim"][0] += sum(sims)
+        d["sim"][1] += len(sims)
+        if sims:
+            d["match"][0] += (sum(sims) / len(sims) >= 0.5) == t["real_ok"]
+            d["match"][1] += 1
+    return out
+
+
+def cmd_replay(a):
+    """Does the simulation agree with the real arm? Replay real grasps of one version in MuJoCo with that version's
+    parameters and compare outcomes trial by trial (grasp-refine: check this before trusting a sim study)."""
+    from agentic_sim.config import load
+    from agentic_sim import real_plush as rp
+    import sim_plush_states as S
+    params = rp.grasp_params()
+    if a.params:
+        data = json.loads(Path(a.params).read_text())
+        params = data.get("grasp", data)
+    trials = real_trials(a.trials, a.label, a.states)
+    if not trials:
+        raise SystemExit(f"no real plush trials labelled {a.label}")
+    cases = replay_cases(trials, a.n, a.seed, tray_inner(load(S.SCENE)))
+    print(f"{len(trials)} real trials x {a.n} sim cases, params {params.get('version')}, {a.workers} workers", flush=True)
+    with mp.get_context("spawn").Pool(a.workers) as pool:
+        rows = list(pool.imap_unordered(_worker, [(c, params, 0) for c in cases]))
+    summ = agreement(trials, rows)
+    pct = lambda k, n: f"{k}/{n}" + (f" ({100 * k / n:.0f}%)" if n else "")  # noqa: E731
+    for st, d in summ.items():
+        print(f"{st:8s} real {pct(*d['real'])}   sim {pct(*d['sim'])}   sim majority matches real {pct(*d['match'])}")
+    if a.out:
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        a.out.write_text(json.dumps({"labels": a.label, "params": params.get("version"), "summary": summ,
+                                     "trials": trials}, ensure_ascii=False, indent=1))
+
+
 def cmd_real(a):
     """The detector on the saved real frames (12/01 plush check): the numbers the sensor model should match."""
     import cv2  # noqa: F401
@@ -442,7 +538,7 @@ def main():
     r.add_argument("--seed", type=int, default=261203)
     r.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     r.add_argument("--families", nargs="+", help="only cases of these pose families (sitting side tilted drop)")
-    r.add_argument("--family", help="every case of this pose family (e.g. tilt_up, the 12/03 real tilted pose)")
+    r.add_argument("--family", help="every case of this pose family (tilt_rear: the real tilted pose; tilt_up: the older guess)")
     r.add_argument("--tip", type=float, nargs=2, help="tilt_up start tip range in degrees (default 60 85)")
     r.add_argument("--k", type=int, default=8, help="grid configurations per case besides p2")
     r.add_argument("--params", help="a JSON with the grasp parameters (its 'grasp' or the object itself)")
@@ -455,8 +551,17 @@ def main():
     rl = sub.add_parser("real")
     rl.add_argument("--frames", type=Path, default=Path("outputs/d455/plush-check-261201"))
     rl.add_argument("--pose", type=Path, default=Path("outputs/d455/pose_261201_b.json"))
+    rr = sub.add_parser("replay", help="real grasps of one version replayed in MuJoCo: does the sim agree?")
+    rr.add_argument("--trials", type=Path, default=Path("outputs/grasp_trials.jsonl"))
+    rr.add_argument("--label", nargs="+", required=True, help="the real runs' version labels (LABEL=...)")
+    rr.add_argument("--states", nargs="+", choices=sorted(REPLAY_FAMILY), help="only these states")
+    rr.add_argument("--params", help="the parameters those runs used (default: configs/real_plush.json or PLUSH_GRASP)")
+    rr.add_argument("--n", type=int, default=8, help="sim cases per real trial")
+    rr.add_argument("--seed", type=int, default=261207)
+    rr.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    rr.add_argument("--out", type=Path, help="write the per-trial comparison here (JSON)")
     a = ap.parse_args()
-    {"run": cmd_run, "report": cmd_report, "real": cmd_real}[a.cmd](a)
+    {"run": cmd_run, "report": cmd_report, "real": cmd_real, "replay": cmd_replay}[a.cmd](a)
 
 
 if __name__ == "__main__":
