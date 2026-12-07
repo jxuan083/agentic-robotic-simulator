@@ -16,7 +16,7 @@ Claude Code 執行時的操作步驟寫在 `.claude/skills/grasp-refine/SKILL.md
 
 | 步驟 | 誰 | 入口 | 產出 |
 |---|---|---|---|
-| 1. 量 | 操作者擺放，手臂執行 | `LABEL=<版本> tools/lab_day.sh grasp-map plush`（或 `block`） | `outputs/grasp_trials.jsonl` 每次一行 |
+| 1. 量 | 操作者擺放，手臂執行 | `LABEL=<版本> tools/lab_day.sh grasp-map plush`（或 `block`；加 `--stay`，兩次之間停在起始姿勢，不回停放位） | `outputs/grasp_trials.jsonl` 每次一行 |
 | 2. 看圖 | Agent | `tools/lab_day.sh grasp-map report plush` | `outputs/grasp_map/plush.png`、`.json`：每個版本一欄，每格 k/n |
 | 3. 示範 | 操作者 | 玩偶 `tools/lab_day.sh plush`；方塊 `tools/lab_day.sh grasp`。物件擺在失敗的位置或姿態，每處 2–3 筆 | 一般的示範 episode（含 D455、腕相機、閉爪標記） |
 | 4. 讀示範 | Agent | `tools/grasp_map.py demos outputs/<日期>-plush` | 每筆閉爪時的抓點，換算成程式參數（徑向、切向、高度、張開量、夾住讀數）和中位數；玩偶另依姿態分組 |

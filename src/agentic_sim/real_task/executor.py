@@ -353,6 +353,11 @@ class RealTaskExecutor(TaskExecutor):
             keep.append(u)
         self.unverified = keep
 
+    def _slot_busy(self, b: int) -> bool:
+        # 12/07: blocks left on the plush spot (P0): the arm picked the plush, then held it and asked for removal
+        return self.tracker.colors[b] == PLUSH and getattr(self.arm, "plush_slot", None) is not None \
+            and self.free_slot(b) is None
+
     def free_slot(self, b: int):
         if self.tracker.colors[b] == PLUSH:
             xy = getattr(self.arm, "plush_slot", None)
@@ -380,7 +385,19 @@ class RealTaskExecutor(TaskExecutor):
         tr = self.tracker
         if any(c == PLUSH and abs(tr.pos[b][0] - xy[0]) < 1e-3 and abs(tr.pos[b][1] - xy[1]) < 1e-3
                for b, c in enumerate(tr.colors)):
-            return True            # the plush stands where it is put out; an unreachable head fails the pick
+            # The plush: its program grasp point inside the orange safe zone (not the block IK at the table). 12/07:
+            # always "reachable" before, so one put out 38 cm away failed IK twice instead of being reported; its
+            # centre is no test either (a side-lying plush centred outside the zone was taken by the tram inside).
+            zone = getattr(self.arm, "zone", None)
+            if zone is None:
+                return True
+            try:
+                from agentic_sim.real_plush import grasp_plan
+                gx, gy = grasp_plan(self.arm._plush_detection({"x": float(xy[0]), "y": float(xy[1])}),
+                                    self.arm.pan_xy)["xyz"][:2]
+            except Exception:  # noqa: BLE001 - no detection to plan from: judge the centre
+                gx, gy = float(xy[0]), float(xy[1])
+            return bool(self.arm.in_zone(zone, gx, gy))
         key = (round(float(xy[0]), 3), round(float(xy[1]), 3))
         if key not in self._reach_cache:
             self._reach_cache[key] = bool(self.arm.reachable(key))

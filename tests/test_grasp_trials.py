@@ -55,15 +55,13 @@ def test_every_pick_is_logged_and_a_plush_on_its_side_is_taken_by_its_side_grasp
     arm.plushes = [{"color": "plush", "x": 0.21, "y": 0.13, "z_top": 0.06, "height_mm": 60.0, "yaw": 0.0,
                     "upright": False, "state": "side", "head": [0.21, 0.13],
                     "parts": {"dog": [0.20, 0.13], "tram": [0.22, 0.13]}}]
-    arm._plush_on_table = lambda det: True                  # the D455 still sees it where it was: a miss
     ok, info = arm.pick({"color": "plush", "x": 0.212, "y": 0.131, "z_top": 0.06, "yaw": 0.0}, trial={"cell": [5, 3]})
     assert not ok and info["reason"] == "missed" and planned[0]["state"] == "side" and planned[0]["part"] == "tram"
-    # 12/02: squeezed in the dog's neck it read 9.9 % (under held_pct 10) and was let go; now the D455 decides
+    # 12/02: squeezed in the dog's neck it read 9.9 % and was let go; the reading alone decides now (held_pct 9.2)
     arm.eps = Namespace(grasp_plush=lambda plan: (9.9, None))
-    arm._plush_on_table = lambda det: False
     ok, info = arm.pick({"color": "plush", "x": 0.212, "y": 0.131, "z_top": 0.06, "yaw": 0.0})
-    assert ok and info["held_by"] == "d455" and info["gripper_pct"] == 9.9
-    # 12/04: closed on nothing (8.3 %) is a miss even when the D455 no longer sees the toy on the table
+    assert ok and info["gripper_pct"] == 9.9 and "held_by" not in info
+    # 12/04: closed on nothing (8.3 %) is a miss
     arm.eps = Namespace(grasp_plush=lambda plan: (8.3, None))
     ok, info = arm.pick({"color": "plush", "x": 0.212, "y": 0.131, "z_top": 0.06, "yaw": 0.0})
     assert not ok and "held_by" not in info
@@ -75,7 +73,7 @@ def test_every_pick_is_logged_and_a_plush_on_its_side_is_taken_by_its_side_grasp
     assert rows[0]["plan"]["state"] == "side" and rows[0]["cell"] == [5, 3] and rows[0]["source"] == "task-server"
     # what the D455 saw goes with it, so the miss can be replayed in simulation (the grasp-refine skill)
     assert rows[0]["seen"]["state"] == "side" and rows[0]["seen"]["parts"]["tram"] == [0.22, 0.13]
-    assert rows[1]["held_by"] == "d455"
+    assert "held_by" not in rows[1]
     assert rows[3]["version"] == "s1" and rows[3]["outward_mm"] == 10.0
 
 

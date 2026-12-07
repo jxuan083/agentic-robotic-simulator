@@ -51,9 +51,6 @@ HZ = 30
 RETRY_OUT_MM = 10.0     # a retry grasps this much further from the base per earlier miss here (11/27: the misses
 RETRY_NEAR_M = 0.03     # closed 15-25 mm short, in front of the block); "here": within this of a missed target
 SEEN_KEYS = ("state", "height_mm", "size_mm", "top_size_mm", "top_xy", "yaw", "top_yaw", "head", "parts", "tram_yaw")
-PLUSH_UNSURE_PCT = 4.0  # plush: a gripper reading under held_pct + this is checked on the D455 at the lift (12/02: held
-                        # at 9.9 % in the dog's neck, released as a miss; an empty close reads 8.6-8.7 %)
-PLUSH_EMPTY_PCT = 1.2   # plush: a reading under close_pct + this closed on nothing (empty 8.3-8.7 %, a held toy 9.8+)
 
 
 IGNORE_OVER_M = 0.04  # a spot the operator called "not a hand": over-tray pixels this close to it do not block a look
@@ -343,15 +340,10 @@ class RealArm:
         held, err = self.eps.grasp_plush(plan)
         self.where = "lift"
         self.plush_grasp_z = plan["xyz"][2]
+        # The gripper reading alone (12/07): empty closes read 8.3-8.7 %, a held toy 9.8-21 % (squeezed in the tram's
+        # side 10-11 %). The D455 look at the lift that used to decide 9.2-14 % called a held side grasp (10.8 %) a
+        # miss: the toy hanging low under the gripper still looked like a toy on the table. Removed.
         ok = not err and held is not None and held >= plan["held_pct"]
-        # a squeezed soft toy reads 9.8-11 %: the D455 decides. Closed on nothing (under close_pct + PLUSH_EMPTY_PCT)
-        # is a miss whatever the D455 sees (12/04: three empty closes at 8.3 % counted held, the arm hid the toy).
-        empty = held is not None and held < plan["close_pct"] + PLUSH_EMPTY_PCT
-        if not err and held is not None and not empty and held < plan["held_pct"] + PLUSH_UNSURE_PCT:
-            phase and phase("check")
-            still = self._plush_on_table(det)
-            if still is not None:
-                ok, info["held_by"] = not still, "d455"
         if not ok:
             phase and phase("retreat")
             self.placer.set_grip(OPEN_PCT, "張開")
@@ -359,30 +351,14 @@ class RealArm:
             return False, info | {"reason": err or "missed", "gripper_pct": held}
         return True, info | {"gripper_pct": round(float(held), 1)}
 
-    def _plush_on_table(self, det, near_m=0.04):
-        """At the lift: is the plush still on the table where it was taken (a miss)? The arm and what hangs in the
-        gripper are left out by the arm segments; a held plush is not on the table. None when the D455 gives nothing."""
-        from agentic_sim.real_d455 import open_aligned
-        from agentic_sim.real_plush import scene
-        arm = self.model.segments(self.driver.read())
-        try:
-            read, _, stop = open_aligned(self.args.serial)
-            try:
-                bgr, depth = read()
-            finally:
-                stop()
-        except RuntimeError:
-            return None
-        plushes = scene(bgr, depth, self.cam, self.quads, arm=arm)[1]
-        return any(math.hypot(p["x"] - det["x"], p["y"] - det["y"]) <= near_m for p in plushes)
-
-    def put_back(self, phase=None):
-        """Holding at the lift (a grasp-map trial): put it down where it was taken, open, home."""
+    def put_back(self, phase=None, stay=False):
+        """Holding at the lift (a grasp-map trial): put it down where it was taken, open, home (stay: wait at the start
+        pose instead, the next look taken from there)."""
         from agentic_sim.real_place import OPEN_PCT
         phase and phase("put_back")
         self.eps.put_back(self.release_pct or OPEN_PCT)
         self.where = "slot"
-        self.home(open_gripper=True)
+        (self.rest if stay else self.home)(open_gripper=True)
 
     def _pick_plush_act(self, block, phase=None):
         """The plush toy by its ACT policy (agentic_sim.real_policy), from the start pose to a stable lift; the

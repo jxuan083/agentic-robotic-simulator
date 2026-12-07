@@ -141,6 +141,28 @@ def test_plush_order_goes_to_the_plush_pick_and_its_own_slot():
     assert line.startswith("正在用程式夾取") and "柴犬玩偶" in line and "積木" not in line
 
 
+def test_a_taken_plush_spot_stops_before_the_pick_and_goes_on_once_cleared():
+    """12/07: blocks left on P0; the arm picked the plush, then held it and asked for it to be taken off."""
+    from agentic_sim.chat.zh import Words
+    from agentic_sim.config import load
+    from agentic_sim.real_task.arm import FAKE_PLUSH_AT, FAKE_PLUSH_SLOT
+
+    arm = FakeArm(FINALS + [{"color": "plush", "x": FAKE_PLUSH_AT[0], "y": FAKE_PLUSH_AT[1], "yaw": 0.4},
+                            {"color": "yellow", "x": FAKE_PLUSH_SLOT[0], "y": FAKE_PLUSH_SLOT[1], "yaw": 0.0}],
+                  seconds=0.01)
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"plush": 1}, mode="total")
+    ex = s.task.ex
+    assert run_until(s, lambda: "slot_busy" in kinds(s))
+    assert not any(e["kind"] == "skill_start" and e["skill"] == "pick" for e in ex.events)
+    words = Words(load(ROOT / "configs/chat.yaml")["colors"])
+    assert "清空" in words.event(next(e for e in ex.events if e["kind"] == "slot_busy"))
+    assert arm.remove("yellow", tray="beige")
+    assert run_until(s, lambda: ex.state == "done")
+    assert kinds(s).count("slot_busy") == 1
+
+
 def test_a_retried_grasp_keeps_its_number_and_the_standby_reaches_the_chat():
     """11/30 on the real arm: a miss then a success said 「第二顆」 for the first block; the standby event was not
     passed to the chat, so it said nothing while the arm waited."""

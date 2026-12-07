@@ -32,7 +32,8 @@ from agentic_sim.real_d455 import MOUNT_TABLE_Z  # noqa: E402  (z_top over the t
 GRID_M = 0.004
 MIN_Z = 0.040                  # above a block on a tray floor (~35 mm) and the tray rims (~23 mm)
 TOP_M = (0.050, 0.135)         # its highest point: 50 lying on its side, ~100 upright; the arm and hands are taller
-LONG_M = (0.065, 0.130)        # footprint sides (depth edges smooth a few mm off, the head can overhang)
+LONG_M = (0.055, 0.130)        # footprint sides (depth edges smooth a few mm off, the head can overhang); 12/07: sitting
+                               # near the tray's arm-side rim, some headings showed only 60-64 mm (65 refused it)
 SHORT_M = (0.035, 0.110)       # 12/04: a plush cut by the image edge at the beige rim showed 89 x 38 mm (40 refused it)
 UPRIGHT_M = 0.080              # top above this: sitting on the tram floor (as photographed); lower: fallen over
 HEAD_BAND = 0.025
