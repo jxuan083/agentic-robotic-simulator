@@ -1,6 +1,7 @@
 """Plush toy in D455 depth (agentic_sim.real_plush): found from heights, block detections on it dropped."""
 
 import glob
+import os
 import math
 from pathlib import Path
 
@@ -112,7 +113,12 @@ def test_no_plush_in_the_saved_lab_frames():
     from agentic_sim.real_place import camera_from_pose
     # the frames span camera mounts (12/01 re-mounted): each must be plush-free under one of the fitted poses
     cams = [camera_from_pose(p) for p in sorted(glob.glob(str(ROOT / "outputs/d455/pose_*.json")))]
-    for f in sorted(glob.glob(str(ROOT / "outputs/d455/*.npz"))):
+    # from 12/06 on, rig-setup's recognition check saves frames with the plush laid out on purpose: not these
+    cutoff = 1796486400.0   # 2026-12-06 00:00 local
+    with_plush = {"locate-161319.npz", "locate-161332.npz"}   # 12/04: the plush sat in the pink tray (missed then: footprint
+                                                             # under 65 mm)
+    for f in sorted(f for f in glob.glob(str(ROOT / "outputs/d455/*.npz"))
+                    if os.path.getmtime(f) < cutoff and os.path.basename(f) not in with_plush):
         depth = np.load(f)["depth"]
         assert any(rp.detect(rp.mount_points(depth, cam))[0] == [] for cam in cams), f
 

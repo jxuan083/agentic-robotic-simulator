@@ -72,6 +72,7 @@ class TaskExecutor:
         self.obs: Obs | None = None
         self.t = 0.0
         self.standby_requested = False
+        self._busy_said: list = []                 # colours last reported as having no free spot (slot_busy)
         self.observe_at: float | None = None      # standby: take the storage observation at this time
         self.next_recheck: float | None = None    # waiting for a restock: next storage observation
         self.inventory: dict | None = None        # last storage observation: colour -> blocks (snapshot mode)
@@ -173,6 +174,10 @@ class TaskExecutor:
     def _free(self, xy, ignore: int | None = None, radius: float = 0.04) -> bool:
         return all(float(np.linalg.norm(p[:2] - np.asarray(xy))) > radius
                    for i, p in enumerate(self.obs.blocks) if i != ignore)
+
+    def _slot_busy(self, b: int) -> bool:
+        """Block b's place in the placement tray is taken before the pick (the real arm's plush spot)."""
+        return False
 
     def free_slot(self, b: int):
         for xy in self.cfg["placement_slots"]:
@@ -352,10 +357,14 @@ class TaskExecutor:
                 if not o["clear"]:
                     self.observe_at = self.t + float(self.cfg["shortage"]["recheck_s"])
                     return
+        busy = []
         for c in needed:
             av = self.available(c)
             if av and self.skip_unreachable and not any(p["color"] == c for p in self.pins):
                 av = [x for x in av if self.reachable(self.block_xy(x))]
+            if av and self._slot_busy(av[0]):
+                busy.append(c)               # its place is taken: not picked, so not held over a full tray
+                continue
             if av:
                 if self.prefer_reachable:     # opt-in (task.yaml pick_ref.prefer_reachable): reachable blocks first
                     av.sort(key=lambda x: not self.reachable(self.block_xy(x)))
@@ -374,6 +383,15 @@ class TaskExecutor:
                 if self.camera is not None and pose is not None:
                     return self._start(Pick, block=av[0], purpose="deliver", target=pose)
                 return self._start(Pick, block=av[0], purpose="deliver")
+        if busy:
+            if busy != self._busy_said:
+                self.emit("slot_busy", colors=busy)
+                self._busy_said = busy
+            if self.inventory is not None:
+                self.inventory["stale"] = True
+            self.observe_at = self.t + float(self.cfg["shortage"]["recheck_s"])   # look again until it is cleared
+            return
+        self._busy_said = []
         if needed:
             if self.snapshot_mode and self.restock_wait and self.inventory is not None:
                 self.inventory["stale"] = True       # looked, nothing yet: the next look is at the next recheck

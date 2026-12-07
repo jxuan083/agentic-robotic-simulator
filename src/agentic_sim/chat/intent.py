@@ -205,13 +205,14 @@ ZH_NUM = {"一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, 
 # position words for a follow-up that only names the colour (「我要最左邊那顆」 → 「藍色」)
 REF_WORDS = (("top_left", "左上"), ("top_right", "右上"), ("bottom_left", "左下"), ("bottom_right", "右下"),
              ("leftmost", "最左|左邊"), ("rightmost", "最右|右邊"), ("farthest", "最遠|遠遠|上面|上方"),
-             ("nearest", "最近|下面|下方"))
+             ("nearest", "最近|靠近|下面|下方"))
 
 
 WAIT_WORDS = re.compile(r"等|補料|wait", re.I)
 REDUCE_WORDS = re.compile(r"不用了|不要了|算了|減少|少送|reduce", re.I)
 SWAP_WORDS = re.compile(r"換|改|好了|就好|吧|instead|switch|change|use", re.I)
 DIGIT = re.compile(r"\d")
+REMOVED_WORDS = re.compile(r"取下|拿走|拿下|拿掉|拿開|removed", re.I)
 
 
 def quick_turn(text: str, st: dict, words, shown=None):
@@ -225,6 +226,9 @@ def quick_turn(text: str, st: dict, words, shown=None):
     if COUNT_SAID.search(text) or DIGIT.search(text) or ref_in(text) or len(said) > 1:
         return None                      # counts, positions, several colours: an order, the model reads it
     q = st.get("question")
+    if q and q.get("kind") == "removal" and REMOVED_WORDS.search(text):   # 12/07: 「取下了」 waited on the model
+        return {"intent": "answer", "items": [], "question_id": q["id"], "choice": "removed",
+                "substitute_color": None, "xy": None, "reply": ""}
     if q and q.get("kind") == "occluded":     # 「不是手，繼續」「繼續」「好了」: the program answers, not the model
         if CONTINUE.search(text) or "不是手" in text:
             return {"intent": "answer", "items": [], "question_id": q["id"], "choice": "cleared",

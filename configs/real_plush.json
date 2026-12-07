@@ -8,7 +8,7 @@
   "_note_slot": "12/04 lab: at (55, 58) the released toy (~90 mm wide) went over the right rim once and landed 60 mm off P0 once (both counted not delivered). Moved 20 mm left (the toy's left side reaches P2 / P4's edge at y 117 by ~6 mm at its widest), verify 50 -> 70 mm. Farther forward is out of reach with the plush's carry height (IK: r <= ~285 mm). 12/04 evening: at (55, 78) it landed 35 mm right of P0, by the rim and cut by the image edge (not recognised, read as a hand over the tray): P0 (55, 95) with P1-P4 moved left (configs/real_slots.json).",
   "grasp": {
     "_note": "Program grasp of the plush (agentic_sim.real_plush.grasp_plan, MuJoCo-checked by tools/sim_plush_grasp.py --real-plan): from above across the dog's head, the opening direction radial (fixed finger on the base side, just outside the head; the moving jaw closes the head onto it). The parameters a refinement round may change (docs/grasp-refine.md): radial_mm / tangential_mm shift the grasp point (+ away from the base / + to the base's left), below_top_mm sets the grasp-centre height under the detected top, open_pct / close_pct the gripper. Initial values from MuJoCo (11/30, rigid head, yaws 0/60/120): the grasp holds for a grasp point -15..+5 mm radial and -7..+7 mm tangential off the plan, so radial_mm -5 centres that window; below_top_mm 15-35 all hold. Not yet tried on the arm.",
-    "version": "p5",
+    "version": "pfinal",
     "head_radius_mm": 26.0,
     "fixed_clear_mm": 4.0,
     "below_top_mm": 25.0,
@@ -18,7 +18,7 @@
     "lift_mm": 60.0,
     "open_pct": 60.0,
     "close_pct": 8.0,
-    "held_pct": 10.0,
+    "held_pct": 9.2,
     "_note_p1": "p1 (12/01, 19 demonstrations outputs/261201-plush read by tools/grasp_map.py demos): one grasp per resting state (agentic_sim.real_plush.rest_state). sitting (4): the head, radial -10, below top 23; tilted (9, the dog's head on the floor, the tram leaning up): the tram's top end, radial +5, tangential -7, below top 14; side (8): the part nearer the arm (the dog unless it lies more than side_near_margin_mm farther out than the tram: 7 of 8 demonstrations), its colour centroid, radial -4, the grasp centre side_z_mm over the table (dog 36, tram 48). All opened 36-37 % (p0: 60).",
     "states": {
       "sitting": {
@@ -67,7 +67,7 @@
         "open_margin_mm": 14.0
       }
     },
-    "_note_held": "held_pct 12 -> 10 (12/01 p1b): a soft plush held at 11.9 % (squeezed; demonstrations 13-25 %) read as a miss; an empty close reads 8.6-8.7 %.",
+    "_note_held": "held_pct 12 -> 10 (12/01 p1b): a soft plush held at 11.9 % (squeezed; demonstrations 13-25 %) read as a miss; an empty close reads 8.6-8.7 %. 10 -> 9.2 (12/07 pfinal): the reading alone decides (empty 8.3-8.7 %, held 9.8-21 % over all plush trials); the D455 look at the lift is gone (it called a held side grasp at 10.8 % a miss). pfinal keeps the p5 depths: 2 mm shallower (p6 trial) missed more far from the arm.",
     "open_gap_mm": [
       [
         30,

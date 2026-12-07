@@ -113,6 +113,8 @@ def tag(line: str) -> str:
 def quick_replies(q: dict | None, words) -> list:
     if not q:
         return []
+    if q.get("kind") == "shortage" and set(q.get("missing") or {}) == {"plush"}:
+        return [QUICK["wait"]] if "wait" in q.get("options", []) else []     # 12/07: no colour swap for the toy
     out = [QUICK[o] for o in q.get("options", []) if o in QUICK]
     if "substitute" in q.get("options", []):
         # 「換成」: Qwen3.5-9B Q4 reads 「改成黃色」 under a shortage question as an order change (11/30, 0/4)

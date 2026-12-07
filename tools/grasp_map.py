@@ -181,7 +181,9 @@ def trials(arm, args, term, session):
         done += 1
         term.say(f"→ {'成功' if ok else '失敗：' + str(info.get('reason'))}（夾爪 {info.get('gripper_pct')}）")
         if ok:
-            arm.put_back()
+            arm.put_back(stay=args.stay)
+        elif args.stay:
+            arm.rest()
         else:
             arm.home()          # a miss rests at the start pose: park before the operator places the next one
     term.say(f"本輪 {done} 次，紀錄在 {args.trial_log}")
@@ -432,6 +434,8 @@ def main(argv=None) -> int:
     ap.add_argument("object", choices=("block", "plush"))
     ap.add_argument("--per-cell", type=int, help="trials per cell (default: the plush 3, one per heading; a block 2)")
     ap.add_argument("--count", type=int, help="the plush without --cells: free placements (default 12)")
+    ap.add_argument("--stay", action="store_true", help="wait at the start pose between trials (no trip to park; the "
+                    "arm holds still until g, keep hands off its path)")
     ap.add_argument("--cell-mm", type=float, default=T.CELL_M * 1000)
     ap.add_argument("--cells", nargs="+", help="only these cells, e.g. 5,3 6,3")
     return run(ap.parse_args(argv))

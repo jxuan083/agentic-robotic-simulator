@@ -14,8 +14,8 @@
 ```mermaid
 flowchart LR
     subgraph 賽前開發
-        GR[grasp-refine<br/>示範與失敗紀錄 → 改寫夾法<br/>MuJoCo 比較 → 人核准]
-        RS[rig-setup<br/>手臂自走拍攝 → 擬合相機位姿<br/>方塊對準 → 定位補償]
+        GR[grasp-refine<br/>示範與失敗紀錄 → 確認模擬姿勢和實機一樣<br/>MuJoCo 比較 → 人核准 → 實機驗證]
+        RS[rig-setup<br/>手臂自走拍攝 → 擬合相機位姿<br/>辨識檢查 → 方塊對準 → 定位補償]
     end
     subgraph 現場執行
         C[聊天網頁<br/>打字或語音] --> L[語言模型<br/>解析訂單]
@@ -39,7 +39,7 @@ flowchart LR
 | 要做的事 | 入口 | 說明 |
 |---|---|---|
 | 實機決賽流程 | `tools/lab_day.sh task-server`、`tools/lab_day.sh chat-web` | [docs/real-task.md](docs/real-task.md) |
-| 換場地、換手臂 | `.claude/skills/rig-setup/SKILL.md` | 手臂自走拍攝、相機位姿、托盤框、方塊補償、演練驗收 |
+| 換場地、換手臂 | `.claude/skills/rig-setup/SKILL.md` | 手臂自走拍攝、相機位姿、托盤框、辨識檢查、方塊補償、演練驗收 |
 | 開發或調整夾法 | `tools/lab_day.sh grasp-map`、`.claude/skills/grasp-refine/SKILL.md` | [docs/grasp-refine.md](docs/grasp-refine.md) |
 | 模擬選單 | `uv run tools/sim.py` | Isaac Sim 或 MuJoCo 鍵鼠操作、錄示範、讀回；見 [docs/sim-server.md](docs/sim-server.md) |
 | 模擬加聊天的整單流程 | `uv run tools/lab.py` | [docs/lab-entry.md](docs/lab-entry.md) |
@@ -50,7 +50,7 @@ flowchart LR
 |---|---|
 | 實驗室手臂決賽演練（不經聊天） | 夾取 12/13（兩天各一輪），每顆約 28 秒 |
 | 比賽手臂（Jetson Thor，練習場地，12/04） | 照 rig-setup 重新校正後，方塊 20 次下爪夾起 19 次 |
-| 玩偶程式夾取（實驗室手臂，夾法版本 p5） | 獨立夾取：坐姿 2/3、後傾 3/3、側躺 5/6；聊天任務坐姿確認交付 4/7 |
+| 玩偶程式夾取（實驗室手臂，夾法版本 p5） | 獨立夾取：坐姿 2/3、斜傾 3/3、側躺 5/6；聊天任務坐姿確認交付 4/7 |
 | 聊天語意（qwen3.5 9B Q4_K_M） | 決賽語句 186/186，隨機決賽組合 100/100；Thor 本機每句回應 2.2–3.1 秒 |
 
 各項的細節、待驗項目與限制見 [docs/status.md](docs/status.md)。

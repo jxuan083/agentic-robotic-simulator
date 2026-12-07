@@ -30,7 +30,9 @@ class Words:
     def counts(self, d: dict, empty: str = "無") -> str:
         """{'red': 1, 'blue': 2} -> '紅色 1、藍色 2'."""
         items = [(c, n) for c, n in (d or {}).items() if n]
-        return "、".join(f"{self.color(c)} {n}" for c, n in items) if items else empty
+        # the one plush toy is named by itself (12/07: 「柴犬玩偶 1在夾不到的位置」)
+        return "、".join(self.color(c) if n == 1 and self.cfg.get(c, {}).get("object") else f"{self.color(c)} {n}"
+                         for c, n in items) if items else empty
 
     def short(self, c: str) -> str:
         """'紅色' -> '紅' (finals wording: 一藍一紅)."""
@@ -63,6 +65,9 @@ class Words:
                         f"（問題 {q['id']}）")
             return f"放置盤沒有空位放手上的{self.item(q['color'])}。要放回原位，還是放到其他位置？（問題 {q['id']}）"
         cands = q.get("substitute_candidates") or []
+        if k == "shortage" and set(q.get("missing") or {}) == {"plush"}:   # 12/07: no colour stands in for the toy
+            return (f"還缺{self.item('plush')}。{self.far(q) or '來源盤上沒有看到玩偶。'}"
+                    f"補好後選等補料；不要玩偶了就說「不要玩偶了」。（問題 {q['id']}）")
         if k == "shortage" and set(q.get("options", [])) == {"substitute", "wait"} and len(cands) == 1:
             done = "".join(NUM.get(1, "一") + self.short(c) for c in q.get("delivery_sequence") or [])
             missing = "、".join(f"{NUM.get(n, n)}{self.short(c)}" for c, n in (q.get("missing") or {}).items())
@@ -83,9 +88,9 @@ class Words:
         far, missed = q.get("out_of_reach") or {}, q.get("missed") or {}
         out = ""
         if far:
-            out += f"來源盤的{self.counts(far)}在夾不到的位置（橘色線外），移到線內再選等補料就會接著夾。"
+            out += f"來源盤的{self.counts(far)}，在夾不到的位置（橘色線外），移到線內再選等補料就會接著夾。"
         if missed:
-            out += f"來源盤的{self.counts(missed)}夾了兩次沒夾到，還在粉盤上；擺正後選等補料會再試。"
+            out += f"來源盤的{self.counts(missed)}，夾了兩次沒夾到，還在粉盤上；擺正後選等補料會再試。"
         return out
 
     @staticmethod
@@ -96,7 +101,7 @@ class Words:
         if skill == "pick" and why == "missed":
             return "沒夾到（夾爪是空的），重看後再試。"
         if "IK" in why:
-            return "這個位置算不出手臂姿勢，換別顆。"
+            return "手臂到不了這個位置（算不出姿勢）。"   # 12/07: 「換別顆」 for the only plush
         if skill == "observe" and ("Frame" in why or "frame" in why):
             return "相機這次沒拿到畫面，再看一次。"
         name = {"pick": "夾取", "place": "放置", "home": "回停放位", "observe": "看桌面", "hold": "等待取下"}.get(skill, skill)
@@ -115,6 +120,9 @@ class Words:
         if k == "delivered_removed":     # 12/04: taken from the beige tray: the order shows it at once
             return (f"米盤的{self.item(e['color'])}不見了（被拿走），已從送達數扣掉，"
                     f"{'手臂會再補送。' if e.get('need') else '需求不受影響。'}")
+        if k == "slot_busy":             # 12/07: blocks on the plush spot; the arm used to pick it and then hold it
+            what = "、".join(self.item(c) for c in e.get("colors") or [])
+            return f"米盤放{what}的位置上有東西，先不夾。請把那裡清空，手臂會自己再看一次、接著夾。"
         if k == "late_verified":
             return f"再看一次確認了：{self.item(e['color'])}有在米盤，算送達。"
         if k == "not_delivered":
