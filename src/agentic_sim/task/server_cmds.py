@@ -23,7 +23,8 @@ from agentic_sim.task.ledger import MODES
 
 # events a client (chat layer) needs; phase events stay on the simulator panel. skill_start: the chat's progress lines
 REPORT_EVENTS = ("skill_start", "pick_target", "pick_rejected", "order", "order_rejected", "question", "question_dropped", "answer", "answer_rejected", "over_delivery", "block_removed", "verified",
-                 "uncertain", "dropped", "block_skipped", "task_done", "skill_done",
+                 "uncertain", "dropped", "block_skipped", "retrieve_given_up", "task_done", "skill_done",
+                 "slot_busy", "late_verified", "not_delivered", "delivered_removed",   # real arm: the chat says them (12/08: never reached it)
                  "waiting_operator", "operator_continue", "round_time")     # real arm: the finals standby (the chat says how to go on)
 
 

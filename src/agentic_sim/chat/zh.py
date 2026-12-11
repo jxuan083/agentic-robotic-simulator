@@ -166,6 +166,12 @@ class Words:
             more = f"另外還有 {e['reachable_left']} 顆夾得到。" if e.get("reachable_left") else ""
             return (f"{REF_ZH.get(e.get('ref'), '')}那顆{self.item(e['color'])}在手臂範圍外，夾不到，"
                     f"已從需求拿掉這一顆。{more}")
+        if k == "retrieve_given_up":     # 12/08: the arm kept gripping at the old beige spot; now it stops once
+            if e.get("reason") == "not_verified":
+                return (f"{self.item(e['color'])}放回粉盤後相機確認不到，不會再從米盤夾它。"
+                        f"米盤上如果還有多的{self.item(e['color'])}，請拿走。")
+            return (f"{self.item(e['color'])}從米盤取回沒夾到，不再試。"
+                    f"米盤上多的{self.item(e['color'])}請拿走，或改需求把它算進去。")
         if k == "block_skipped":
             return (f"[進度] ⚠ {self.item(e['color'])}夾了 {e.get('attempts')} 次都沒夾到，先跳過、改夾別顆"
                     f"（它還在粉盤，俯視圖橘框；擺正後說「看一下桌面」會再試）。")

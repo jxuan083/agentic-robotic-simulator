@@ -240,3 +240,16 @@ def test_the_top_outline_of_a_tram_standing_on_its_end_is_its_end_face_not_the_h
     p = plushes[0]
     assert abs(((math.degrees(p["top_yaw"]) - 30.0) + 90) % 180 - 90) < 8.0
     assert math.hypot(p["top_xy"][0] - 0.25, p["top_xy"][1] - 0.10) < 0.006
+
+
+def test_a_lower_sitting_cutoff_lets_the_top_colour_decide(monkeypatch):
+    """12/08 finals venue: sitting read 84-87 mm with the dog's tan on top and was taken for tilted (D455_SITTING_MIN_MM)."""
+    from types import SimpleNamespace
+    cam = SimpleNamespace(project=lambda pts: np.array([[10.0, 10.0]]))
+    tan = np.zeros((20, 20, 3), np.uint8); tan[:] = (80, 150, 200)        # BGR: the dog's head
+    green = np.zeros((20, 20, 3), np.uint8); green[:] = (90, 120, 30)     # BGR: the tram's end
+    assert rp.rest_state((0.3, 0.1), 0.085, 85.0, tan, cam) == "tilted"   # 88 mm: below it, tilted whatever the top
+    monkeypatch.setattr(rp, "SITTING_MIN_MM", 83.0)
+    assert rp.rest_state((0.3, 0.1), 0.085, 85.0, tan, cam) == "sitting"
+    assert rp.rest_state((0.3, 0.1), 0.085, 85.0, green, cam) == "tilted"
+    assert rp.rest_state((0.3, 0.1), 0.080, 80.6, tan, cam) == "tilted"

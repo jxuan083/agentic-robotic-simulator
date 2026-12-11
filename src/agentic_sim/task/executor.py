@@ -336,10 +336,13 @@ class TaskExecutor:
                 return
         overs = led.overs()
         if overs and not self.no_return:
-            c = next(iter(overs))
-            b = [x for x, col in self.delivered_blocks.items() if col == c][-1]   # the last one delivered
-            self.purpose = "retrieve"
-            return self._start(Pick, block=b, purpose="retrieve")
+            # the last one delivered of an extra colour; not one given up on (12/08 real arm: a red put back in the
+            # pink tray was not seen there, and the arm went on gripping at its old beige spot, past the skip)
+            for c in overs:
+                cands = [x for x, col in self.delivered_blocks.items() if col == c and x not in self.skipped]
+                if cands:
+                    self.purpose = "retrieve"
+                    return self._start(Pick, block=cands[-1], purpose="retrieve")
         needed = led.needed()
         if self.snapshot_mode and needed:
             if self.restock_wait:
@@ -679,6 +682,8 @@ class TaskExecutor:
                 self.emit("answer_rejected", id=qid, choice=choice, reason=f"unknown colour {sub!r}")
                 return
             for c, n in q["missing"].items():
+                if c == "plush":     # 12/08: 「換成黃色」 with blue and the plush short made it yellow 2; the toy stays
+                    continue         # in the order (its own question offers only 等補料)
                 new[c] = new.get(c, 0) - n
                 new[sub] = new.get(sub, 0) + n
         else:   # reduce
@@ -710,8 +715,11 @@ class TaskExecutor:
                     self._write(led.mark_uncertain(self.color(b), self.t, b, r.failure_reason))
                 elif self.attempts[b] >= int(self.cfg["retry"]["pick_attempts"]):
                     self.skipped.add(b)
-                    self.emit("block_skipped", block=b, color=self.color(b), attempts=self.attempts[b],
-                              reason=r.failure_reason)
+                    if sk.params.get("purpose") == "retrieve":     # it lies in the placement tray, not the storage
+                        self.emit("retrieve_given_up", block=b, color=self.color(b), reason=r.failure_reason)
+                    else:
+                        self.emit("block_skipped", block=b, color=self.color(b), attempts=self.attempts[b],
+                                  reason=r.failure_reason)
             self.purpose = sk.params.get("purpose") if self.holding is not None else None
         elif sk.name == "place":
             if r.status == "succeeded":
@@ -735,6 +743,10 @@ class TaskExecutor:
                 self._write(led.mark_uncertain(self.color(b), self.t, b, r.failure_reason))
                 if r.failure_reason == "dropped":
                     self.skipped.add(b)
+                elif sk.params.get("purpose") == "return":
+                    # let go over the storage tray but not seen there: no second pick at its old placement spot
+                    self.skipped.add(b)
+                    self.emit("retrieve_given_up", block=b, color=self.color(b), reason=r.failure_reason)
         elif sk.name == "observe":
             reason = sk.params.get("purpose", "select")
             if r.status == "succeeded":

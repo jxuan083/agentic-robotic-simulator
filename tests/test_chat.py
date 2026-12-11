@@ -1095,7 +1095,7 @@ def test_an_order_larger_than_the_tray_says_so_and_is_still_sent():
     st = dict(EMPTY_ST, storage={"red": 2, "blue": 3, "yellow": 2}, placement={})
     a = plan(I("order_total", [("red", 4), ("blue", 1)]), st, W, 8, "四顆紅色、一顆藍色")
     assert (a.kind, a.args) == ("send", {"counts": {"red": 4, "blue": 1}, "mode": "total"})
-    assert a.text == "好的，要 紅色 4、藍色 1。（上次看桌面時備料盤只有紅色 2 顆，取料前會再看一次；不夠會再問你。）"
+    assert a.text == "好的，要 紅色 4、藍色 1。（上次看桌面時備料盤只有紅色 2 顆，取料前會再看一次桌面；不夠會再問你。）"
     assert plan(I("order_total", [("red", 2), ("blue", 1)]), st, W, 8, "兩紅一藍").text == "好的，要 紅色 2、藍色 1。"
     # what is delivered and what is in the hand count toward the order
     going = dict(st, active=True, state="running", storage={"red": 1}, placement={"red": 1},
@@ -1111,6 +1111,7 @@ def test_an_order_larger_than_the_tray_says_so_and_is_still_sent():
     # a colour the scene does not have at all keeps its own note
     a = plan(I("order_total", [("purple", 1), ("red", 3)]), st, W, 8, "一紫三紅")
     assert "取料前會再看一次桌面" in a.text and "備料盤只有紅色 2 顆" in a.text and "紫色 0" not in a.text
+    assert a.text.count("再看一次") == 1      # 12/08: one note, not two (a colour not seen and one short)
 
 
 

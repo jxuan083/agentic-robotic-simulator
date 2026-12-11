@@ -145,6 +145,9 @@ class RealArm:
         self.plushes, self.last_bgr = [], None                         # last scan's plush detections and image
         self.plush_placed = False      # a plush was released at P0 this session (PARK_RELOOK: the start-pose looks miss it)
         self.plush_beige = None        # where the last park look saw the plush in the beige tray (PARK_RELOOK)
+        # one D455 user at a time: 12/08 a 重新開始 during the done-state watch look opened it twice -> "Device or
+        # resource busy" (errno 16); the second look now waits for the first instead of failing
+        self.d455_lock = threading.Lock()
         self.release_pct = None                                        # gripper opening that lets go of the held object
         self.driver = Driver(follower, term, run_dir(Path(args.route), "task"), hz=hz, drive_leader=False)
         self.driver.gripper_speed = 150.0
@@ -205,12 +208,13 @@ class RealArm:
         reference puts P1-P4 / P0 on its rim). Raises when the trays are not found (a hand, blocks on the rim)."""
         from agentic_sim.real_d455 import open_aligned
         from agentic_sim.real_locate import quad_shift_mm, reference_quads
-        read, _, stop = open_aligned(self.args.serial)
-        try:
-            for _ in range(10):
-                bgr, _ = read()
-        finally:
-            stop()
+        with self.d455_lock:
+            read, _, stop = open_aligned(self.args.serial)
+            try:
+                for _ in range(10):
+                    bgr, _ = read()
+            finally:
+                stop()
         outer = json.loads(Path(self.args.trays).read_text()).get("method") == "outer rim"
         return quad_shift_mm(self.cam, self.quads, reference_quads(bgr, outer=outer))
 
@@ -221,22 +225,23 @@ class RealArm:
         # From the start pose the raised arm is in the view: left out by its segments at the reading (at park it
         # stays folded below the trays).
         arm = self.model.segments(self.driver.read()) if self.where == "start" else None
-        for attempt in range(2):
+        for attempt in range(3):
             try:
-                read, _, stop = open_aligned(self.args.serial)
-                try:
-                    plushes = []
-                    blocks = snapshot(read, self.cam, self.quads, plushes=plushes, arm=arm) + plushes
-                    bgr, depth = read()
-                    info = scene(bgr, depth, self.cam, self.quads, arm=arm)[3]
-                    self.plushes, self.last_bgr = plushes, bgr
-                finally:
-                    stop()
+                with self.d455_lock:
+                    read, _, stop = open_aligned(self.args.serial)
+                    try:
+                        plushes = []
+                        blocks = snapshot(read, self.cam, self.quads, plushes=plushes, arm=arm) + plushes
+                        bgr, depth = read()
+                        info = scene(bgr, depth, self.cam, self.quads, arm=arm)[3]
+                        self.plushes, self.last_bgr = plushes, bgr
+                    finally:
+                        stop()
                 break
             except RuntimeError:
-                if attempt:
+                if attempt == 2:
                     raise
-                time.sleep(2.0)
+                time.sleep(2.0)     # another program holding it (d455 preview): busy until it lets go
         occluded = bool(info.get("occluded"))
         self.last_over = info.get("over_where") if occluded else None
         ign = self.ignore_over
