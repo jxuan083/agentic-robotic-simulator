@@ -90,9 +90,8 @@ def test_hold_return_through_the_page_log(tmp_path):
 
 
 def test_answer_to_a_question_the_page_never_showed_is_not_sent():
-    w, app = make(["red", "red", "red", "blue", "blue", "yellow"],
-                  [I("order_total", [("red", 3)]), I("order_total", [("red", 1), ("blue", 2)]),
-                   I("answer", question_id=1, choice="return")])
+    w, app = make(["red", "red", "red", "blue", "blue", "yellow"],     # the two orders: read by the program
+                  [I("answer", question_id=1, choice="return")])
     app.send("三紅", None, None)
     wait_idle(app)
     run_until(w, lambda w: w.ex.skill is not None and w.ex.skill.name == "place" and w.ex.skill.params["nth"] == 2

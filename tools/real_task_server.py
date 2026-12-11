@@ -57,6 +57,7 @@ SEEN_KEYS = ("state", "height_mm", "size_mm", "top_size_mm", "top_xy", "yaw", "t
 IGNORE_OVER_M = 0.04  # a spot the operator called "not a hand": over-tray pixels this close to it do not block a look
 PLUSH_OVER_M = 0.10   # PARK_RELOOK: a start-pose occlusion over the beige tray this near the plush seen at park is it
 TRAY_MOVED_MM = 15     # a tray corner this far from TRAYS at the start: the task asks before it begins
+TRAY_SHAPE_OFF_MM = 30  # a side this much longer / shorter than in TRAYS: the rim fit is off, not the tray moved
 
 
 def over_reason(info: dict) -> str:
@@ -205,9 +206,10 @@ class RealArm:
 
     def tray_shift_mm(self) -> dict:
         """The trays now against TRAYS (the corners the task places by): mm per tray (12/04: a tray moved since the
-        reference puts P1-P4 / P0 on its rim). Raises when the trays are not found (a hand, blocks on the rim)."""
+        reference puts P1-P4 / P0 on its rim); None for a tray whose rim fit lost its shape (something by the rim).
+        Raises when the trays are not found (a hand, blocks on the rim)."""
         from agentic_sim.real_d455 import open_aligned
-        from agentic_sim.real_locate import quad_shift_mm, reference_quads
+        from agentic_sim.real_locate import quad_shape_off_mm, quad_shift_mm, reference_quads
         with self.d455_lock:
             read, _, stop = open_aligned(self.args.serial)
             try:
@@ -216,12 +218,14 @@ class RealArm:
             finally:
                 stop()
         outer = json.loads(Path(self.args.trays).read_text()).get("method") == "outer rim"
-        return quad_shift_mm(self.cam, self.quads, reference_quads(bgr, outer=outer))
+        now = reference_quads(bgr, outer=outer)
+        off = quad_shape_off_mm(self.cam, self.quads, now)
+        return {t: None if off.get(t, 0) > TRAY_SHAPE_OFF_MM else d
+                for t, d in quad_shift_mm(self.cam, self.quads, now).items()}
 
     def scan(self):
         from auto_collect import snapshot
         from agentic_sim.real_d455 import open_aligned
-        from agentic_sim.real_plush import scene
         # From the start pose the raised arm is in the view: left out by its segments at the reading (at park it
         # stays folded below the trays).
         arm = self.model.segments(self.driver.read()) if self.where == "start" else None
@@ -230,10 +234,9 @@ class RealArm:
                 with self.d455_lock:
                     read, _, stop = open_aligned(self.args.serial)
                     try:
-                        plushes = []
-                        blocks = snapshot(read, self.cam, self.quads, plushes=plushes, arm=arm) + plushes
-                        bgr, depth = read()
-                        info = scene(bgr, depth, self.cam, self.quads, arm=arm)[3]
+                        plushes, last = [], {}
+                        blocks = snapshot(read, self.cam, self.quads, plushes=plushes, arm=arm, last=last) + plushes
+                        bgr, depth, info = last["bgr"], last["depth"], last["info"]   # the last voted frame
                         self.plushes, self.last_bgr = plushes, bgr
                     finally:
                         stop()
@@ -242,6 +245,14 @@ class RealArm:
                 if attempt == 2:
                     raise
                 time.sleep(2.0)     # another program holding it (d455 preview): busy until it lets go
+        from agentic_sim.real_d455 import DEPTH_FAR_MAX, depth_far_share
+        far = depth_far_share(depth, self.quads)
+        if far > DEPTH_FAR_MAX:     # 12/11: a broken depth image lost the plush and blocks: nothing on it is trusted
+            print(f"（D455 深度畫面壞了：托盤一帶 {far:.0%} 讀成 1 m 外。重插 D455 的 USB 線）", flush=True)
+            self.last_over = None
+            self.last_look = self._save_look(bgr, depth, arm, blocks, True)
+            return blocks, False, (f"D455 深度畫面異常（托盤一帶 {far:.0%} 讀成 1 m 外）；重插 D455 的 USB 線，"
+                                   f"恢復前手臂不夾、不算送達")
         occluded = bool(info.get("occluded"))
         self.last_over = info.get("over_where") if occluded else None
         ign = self.ignore_over
@@ -690,7 +701,11 @@ def main(argv=None) -> int:
             try:
                 try:
                     shift = arm.tray_shift_mm()
-                    moved = {t: d for t, d in shift.items() if d > TRAY_MOVED_MM}
+                    moved = {t: d for t, d in shift.items() if d is not None and d > TRAY_MOVED_MM}
+                    unsure = [t for t, d in shift.items() if d is None]
+                    if unsure:
+                        term.say("托盤位置檢查：" + "、".join({'pink': '粉盤', 'beige': '米盤'}.get(t, t) for t in unsure)
+                                 + "盤緣附近有東西（玩偶或積木）擋住，邊緣抓不準，這個盤略過")
                     if moved:
                         names = "、".join(f"{ {'pink': '粉盤', 'beige': '米盤'}.get(t, t)} {d} mm" for t, d in moved.items())
                         term.say(f"⚠ 托盤跟 TRAYS 記錄的位置不一樣：{names}。放置點會放歪。"

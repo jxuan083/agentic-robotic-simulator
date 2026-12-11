@@ -176,6 +176,18 @@ def quad_shift_mm(cam, saved: dict, now: dict) -> dict:
     return out
 
 
+def quad_shape_off_mm(cam, saved: dict, now: dict) -> dict:
+    """Per tray in both: the largest difference (mm, on the table) between a saved side length and the same-rank side
+    now. A pushed tray keeps its shape (0-13 mm); a rim fit thrown off by what lies near the rim does not (12/11 lab:
+    the plush and blocks by the beige near rim, 55-126 mm, and the shift then read 3-96 mm with the tray in place)."""
+    import numpy as np
+
+    def sides(q):
+        p = cam.on_plane(np.asarray(q, float), 0.0)[:, :2]
+        return np.sort(np.hypot(*(np.roll(p, -1, 0) - p).T))
+    return {t: round(float(np.max(np.abs(sides(now[t]) - sides(saved[t])))) * 1000) for t in saved if t in now}
+
+
 def reference_quads(image, require=tuple(TRAYS), outer=False):
     """Tray corners from a clean frame (no hands or arm over the trays), to reuse for the whole session.
     outer: refit each frame on the tray's outer rim (outer_quad); the colour frame alone can sit on the floor edge."""

@@ -527,6 +527,26 @@ def draw(bgr, cam: Camera, blocks, *, selected=None, quads=None, rejected=(), ar
     return img
 
 
+DEPTH_FAR_M = 1.0          # the table is ~0.6 m from the camera: nothing around the trays reads farther
+DEPTH_FAR_MAX = 0.01       # share of far pixels around the trays above which the depth image is broken
+DEPTH_AROUND_PX = 80       # around the trays: their quads grown by this much
+
+
+def depth_far_share(depth_m, quads, grow_px=DEPTH_AROUND_PX) -> float:
+    """Share of the depth pixels on and around the trays that read farther than DEPTH_FAR_M. 12/11 lab: from one
+    look to the next the D455 depth went bad (a D455 on USB 2.1 with a flaky cable) and stayed so until the camera
+    was plugged in again: blocky patches read 1-40 m, the trays and the plush in the beige tray gone (0 of 14 looks
+    found it, 49 of 49 before), while the colour image looked fine. 1248 good looks that day: 0.0000; broken:
+    0.042-0.85."""
+    m = np.zeros(depth_m.shape[:2], np.uint8)
+    for q in (quads or {}).values():
+        cv2.fillPoly(m, [np.asarray(q, np.int32)], 1)
+    if not m.any():
+        return 0.0
+    m = cv2.dilate(m, np.ones((2 * grow_px + 1, 2 * grow_px + 1), np.uint8)).astype(bool)
+    return float((depth_m[m] > DEPTH_FAR_M).mean())
+
+
 def open_aligned(serial: str, width=640, height=480, fps=30):
     """Context-free D455 opener: returns (read, intrinsics, stop). read() -> (bgr, depth_m aligned to colour)."""
     import pyrealsense2 as rs

@@ -83,3 +83,19 @@ def test_a_moved_tray_is_told_from_one_corner_found_off():
     moved = {"pink": [[u + 20, v] for u, v in QUADS["pink"]]}       # the tray pushed ~29 mm
     assert quad_shift_mm(CAM, saved, one_off)["pink"] < 5
     assert quad_shift_mm(CAM, saved, moved)["pink"] > 20
+    # 12/11: the plush and blocks by the rim pulled two corners of the fit inward; pushed, the tray keeps its shape
+    from agentic_sim.real_locate import quad_shape_off_mm
+    pulled = {"pink": [[340, 330], [420, 260], *QUADS["pink"][2:]]}
+    assert quad_shape_off_mm(CAM, saved, moved)["pink"] < 5
+    assert quad_shape_off_mm(CAM, saved, pulled)["pink"] > 30
+
+
+def test_a_broken_depth_image_is_told_from_a_good_one():
+    """12/11 lab: the D455 depth went bad until the camera was plugged in again (blocky patches read metres away,
+    the plush in the beige tray gone) while the colour image looked fine; a good one reads nothing that far."""
+    hand = (0.28, 0.03, "orange", lambda d: np.full_like(d, 90.0), 30.0)
+    _, depth = frame([(0.25, 0.0, "red", lambda d: np.full_like(d, 29.5), 14.75), hand])
+    assert rd.depth_far_share(depth, QUADS) == 0.0
+    broken = depth.copy()
+    broken[160:260, 300:400] = 12.7                 # one patch on the tray read 12.7 m
+    assert rd.depth_far_share(broken, QUADS) > rd.DEPTH_FAR_MAX

@@ -141,8 +141,10 @@ def test_plush_order_goes_to_the_plush_pick_and_its_own_slot():
     assert line.startswith("正在用程式夾取") and "柴犬玩偶" in line and "積木" not in line
 
 
-def test_a_taken_plush_spot_stops_before_the_pick_and_goes_on_once_cleared():
-    """12/07: blocks left on P0; the arm picked the plush, then held it and asked for it to be taken off."""
+def test_a_taken_plush_spot_stops_before_the_pick_and_goes_on_once_cleared(monkeypatch):
+    """12/07: blocks left on P0; the arm picked the plush, then held it and asked for it to be taken off. The finals
+    rule (nothing taken back); with returns on, the block on P0 is extra and the arm takes it back first."""
+    monkeypatch.setenv("REAL_NO_RETURN", "1")
     from agentic_sim.chat.zh import Words
     from agentic_sim.config import load
     from agentic_sim.real_task.arm import FAKE_PLUSH_AT, FAKE_PLUSH_SLOT
@@ -488,6 +490,40 @@ def test_a_delivered_block_taken_from_the_beige_tray_shows_in_the_order_and_is_s
     red = [e["xy"] for e in ex.events if e["kind"] == "skill_start" and e["skill"] == "place" and e["color"] == "red"]
     assert len(red) == 2 and red[1] == red[0]           # the red goes back into the slot it was taken from
     assert len([b for b in arm.blocks if b["color"] == "red" and b["y"] < 0]) == 1
+
+
+def test_blocks_already_in_the_beige_tray_count_toward_the_first_order():
+    """12/11 lab: after 重新開始 a blue and a red were still in the beige tray; 「one blue one red one dog」 sent another
+    blue and then asked for a red. What the last look saw there counts as wanted and delivered: a total needs only the
+    rest, an addition comes on top of it, and the chat says so."""
+    from agentic_sim.chat.zh import Words
+    from agentic_sim.config import load
+    from agentic_sim.real_task.arm import FAKE_PLUSH_AT
+    table = FINALS + [{"color": "plush", "x": FAKE_PLUSH_AT[0], "y": FAKE_PLUSH_AT[1], "yaw": 0.4}]
+    arm = FakeArm(table, seconds=0.01)
+    arm.add("blue", arm.slots[0])
+    arm.add("red", arm.slots[1])
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_scan()                                         # the chat looks when it opens and on 重新開始
+    h.cmd_task_order(counts={"blue": 1, "red": 1, "plush": 1}, mode="total")
+    ex = s.task.ex
+    assert run_until(s, lambda: ex.state == "done", timeout=30)
+    picked = [e["color"] for e in ex.events if e["kind"] == "skill_start" and e["skill"] == "pick"]
+    assert picked == ["plush"] and ex.question is None
+    words = Words(load(ROOT / "configs/chat.yaml")["colors"])
+    base = next(e for e in h.cmd_task_events()["events"] if e["kind"] == "baseline")
+    assert "米盤上原本就有" in words.event(base) and "藍色 1" in words.event(base)
+
+    arm = FakeArm(FINALS, seconds=0.01)                  # 「再一顆藍色」 on top of the blue already there
+    arm.add("blue", arm.slots[0])
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_scan()
+    h.cmd_task_order(counts={"blue": 1}, mode="add")
+    assert run_until(s, lambda: s.task.ex.state == "done", timeout=30)
+    assert s.task.ex.ledger.delivered == {"blue": 2}
+    assert len([b for b in arm.blocks if b["color"] == "blue" and b["y"] < 0]) == 2
 
 
 def test_a_delivered_block_taken_away_with_none_left_asks_the_shortage_question():

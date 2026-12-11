@@ -38,4 +38,4 @@ colors:
   purple:      {zh: 紫色, words: [紫, 紫色, 紫的, purple, violet]}
   # The finals plush toy (docs/plush.md), ordered like a colour ({color: plush, count: 1}); on
   # the real arm the executor gives it to the ACT skill. object: named by itself in replies (not "...積木").
-  plush:       {zh: 柴犬玩偶, object: true, words: [柴犬, 柴犬玩偶, 狗狗, 小狗, 玩偶, 布偶, 電車, 江之電, 小熊, shiba, dog, puppy, plush]}
+  plush:       {zh: 柴犬玩偶, object: true, words: [柴犬, 柴犬玩偶, 狗狗, 小狗, 狗, 玩偶, 布偶, 電車, 江之電, 小熊, shiba, dog, puppy, plush]}

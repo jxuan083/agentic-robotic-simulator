@@ -9,9 +9,9 @@ only what touches the world is replaced:
                own slot P0 (configs/real_plush.json) and is picked by the arm's plush_method: the program grasp across
                the head ("program", default) or its ACT policy ("act", with a checkpoint)
 
-Always the finals settings: snapshot observations (choices only from the last look, taken at park), shortage
-options substitute / wait, no_return (nothing is taken back; a held block the order no longer needs is delivered or
-held until removed on site).
+Always: snapshot observations (choices only from the last look, taken at park), shortage options substitute / wait.
+Extra deliveries are taken back to the pink tray; REAL_NO_RETURN=1 is the finals rule (nothing is taken back; a held
+block the order no longer needs is delivered or held until removed on site).
 """
 
 from __future__ import annotations
@@ -59,9 +59,9 @@ class CtrlStub:
 def real_task_config(arm, path: str = "configs/task.yaml", standby_after: int | None = None) -> dict:
     cfg = load(path)
     cfg["standby_after"] = standby_after
-    # REAL_NO_RETURN=0 (12/08 finals venue, Thor patch): take extra deliveries back to the pink tray (return_xy) instead
-    # of leaving them for the operator
-    cfg["no_return"] = os.environ.get("REAL_NO_RETURN", "1") != "0"
+    # Extra deliveries go back to the pink tray (return_xy; 12/08 finals venue, Thor patch; the default since 12/11).
+    # REAL_NO_RETURN=1: the finals rule instead, nothing is taken back and extras are left for the operator
+    cfg["no_return"] = os.environ.get("REAL_NO_RETURN", "0") == "1"
     cfg["observation"] = {**(cfg.get("observation") or {}), "snapshot": True}
     cfg["shortage"] = {**cfg["shortage"], "options": ["substitute", "wait"]}
     cfg["standby"] = {**(cfg.get("standby") or {}), "observe_after_s": 0.2}
@@ -105,6 +105,18 @@ class RealTaskExecutor(TaskExecutor):
         self.next_occluded_look = None
         self.waiting_operator = False
         self.hooks.append(self._standby_hook)
+
+    def seed_placement(self):
+        """Before the first order: what the last look saw in the beige tray counts as wanted and delivered (12/11 lab:
+        after 重新開始 with a blue and a red still in the beige tray, 「one blue one red one dog」 sent another blue
+        and asked for a red). Taken away later, the park looks take it off again (delivered_removed)."""
+        tr, counts = self.tracker, {}
+        for b, c in enumerate(tr.colors):
+            if tr.tray[b] == "placement" and b not in self.delivered_blocks:
+                self.delivered_blocks[b] = c
+                counts[c] = counts.get(c, 0) + 1
+        if counts:
+            self._write(self.ledger.baseline(counts, self.t))
 
     def step(self, obs):
         q = self.question
@@ -163,6 +175,10 @@ class RealTaskExecutor(TaskExecutor):
     def view(self) -> dict:
         return {**super().view(), "waiting_operator": self.waiting_operator,   # the chat's 「好了，繼續」
                 "slots": self.slot_view(), "placement_blocks": self.placement_blocks()}
+
+    def pick_view(self) -> dict:
+        # the beige tray holds P1-P4 (the plush has P0): the chat caps 「全部夾完」 and refuses an order needing more
+        return {**super().pick_view(), "capacity": len(self.cfg["placement_slots"])}
 
     def placement_blocks(self) -> list:
         """Blocks the last look saw in the beige tray, where they are (the chat page's map)."""
@@ -226,6 +242,10 @@ class RealTaskExecutor(TaskExecutor):
     def _skill_done(self, sk):
         super()._skill_done(sk)
         r = sk.result
+        if sk.name == "pick" and sk.params.get("purpose") == "retrieve" and self.holding is not None:
+            slot = self.slot_of.pop(sk.params["block"], None)     # out of the beige tray: its slot is free again
+            if slot is not None:
+                self.placed = [p for p in self.placed if np.hypot(p[0] - slot[0], p[1] - slot[1]) >= 0.02]
         if sk.name == "place" and sk.params.get("tray") == "placement" and r.status == "uncertain":
             b = sk.params["block"]
             self.unverified.append({"block": b, "color": self.color(b), "slot": [float(v) for v in sk.params["xy"]],

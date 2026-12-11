@@ -247,9 +247,10 @@ def test_model_service_down_sends_nothing():
     w = FakeWorld(["red"])
     srv = FakeServer(w)
     agent = ChatAgent(srv, Down(), CFG)
-    assert "沒有送出" in agent.handle("我要一顆紅色")[0]
+    assert "沒有送出" in agent.handle("紅色那種的來一點")[0]       # one only the model reads
     w.step()
     assert w.ex.ledger.revision == 0
+    assert agent.handle("我要一顆紅色")[0].startswith("好的")       # a plain order needs no model (12/11)
 
 
 def test_inactive_state_lists_scene_colours():
@@ -849,6 +850,9 @@ def test_finals_chat_after_a_done_order_standby_and_free_questions():
     assert plan(I("status"), DONE, W, 8).text.endswith("相機最近一次看到：米盤 黃色 1、藍色 1，粉盤 藍色 1、紅色 1。")
     assert plan(I("chat", reply="米盤上有一顆黃色和一顆藍色。"), DONE, W, 8).text == "米盤上有一顆黃色和一顆藍色。"
     assert "請直接下單" in plan(I("chat", reply="好的，我來幫你夾紅色。"), DONE, W, 8).text
+    # 12/11 lab, qwen3.5: the answer came back as {"chat": ...} without an intent and was dropped for 「沒有理解」
+    a = plan({"chat": "已交付藍色 1、紅色 1，還差柴犬玩偶 1。"}, DONE, W, 8, "what are you doing")
+    assert (a.kind, a.reply, a.text) == ("say", "info", "已交付藍色 1、紅色 1，還差柴犬玩偶 1。")
     assert "chat" not in schema(list(CFG["colors"]), 8)["properties"]["intent"]["enum"]
     assert "chat" in schema(list(CFG["colors"]), 8, free_chat=True)["properties"]["intent"]["enum"]
 

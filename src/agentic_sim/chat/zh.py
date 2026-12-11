@@ -111,6 +111,8 @@ class Words:
     # ---- executor events -> reports (None = not reported in the chat) ---------------------------------
     def event(self, e: dict) -> str | None:
         k = e["kind"]
+        if k == "baseline":              # 12/11: what lay in the beige tray before the first order counts toward it
+            return f"米盤上原本就有 {self.counts(e['counts'])}，算進這次的需求（當作已送達）。"
         if k == "order":
             return f"需求已生效（第 {e['rev']} 版）：{self.counts(e['ledger']['target'])}。"
         if k == "question":
@@ -232,6 +234,9 @@ class Words:
         text = "；".join(parts) + ("。已完成。" if st.get("state") == "done" else "。")
         if st.get("waiting_operator"):
             text += " 手臂在停放位待命，處理完請說「好了，繼續」。"
+        elif st.get("state") == "waiting" and led.get("need") and not st.get("question"):
+            # 12/11 lab: after 等補料 the arm waited at park in silence, and 「繼續」 said only that it was not on standby
+            text += f" 手臂在停放位等補料（{self.counts(led['need'])}），每隔幾秒看一次備料盤，補上就會自己接著夾。"
         if st.get("question"):
             text += " 待回答：" + self.question(st["question"])
         return text + self.trays(st)
