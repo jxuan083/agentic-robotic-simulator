@@ -79,7 +79,11 @@ class RealSession:
 
     def stop_task(self):
         """Forget the task (ledger, events); the chat's 重新開始. Only with the arm idle: a running routine would go on."""
-        if self.busy():
+        # A look (camera only, the arm still) may be dropped: 12/08 finals venue, waiting for a restock the executor
+        # looks every few seconds, a look was always running and 重新開始 was refused for 10 minutes. Its thread ends
+        # on its own; the next task's first look retries while the D455 is still open.
+        running = self.task.ex.skill if self.task is not None else None
+        if self.jog.active or (running is not None and getattr(running, "name", "") != "observe"):
             raise RuntimeError("手臂正在動作，等它做完再重新開始")
         if self.task is not None:
             self.task.ex.close()

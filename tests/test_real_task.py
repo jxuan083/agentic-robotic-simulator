@@ -585,3 +585,19 @@ def test_a_delivered_plush_a_look_misses_now_and_then_is_not_taken_for_gone():
     assert run_until(s, lambda: ex.state == "done")
     assert run_until(s, lambda: n[0] >= 6, timeout=60)
     assert "delivered_removed" not in kinds(s) and ex.ledger.delivered == {"plush": 1}
+
+
+def test_a_reset_is_not_refused_while_only_a_look_runs():
+    import pytest
+    """12/08 finals venue: waiting for a restock the executor looks every few seconds, 重新開始 was refused for 10 min."""
+    from types import SimpleNamespace
+    from agentic_sim.real_task.session import RealSession
+    s = RealSession.__new__(RealSession)
+    s.jog = SimpleNamespace(active=False)
+    closed = []
+    s.task = SimpleNamespace(ex=SimpleNamespace(skill=SimpleNamespace(name="observe"), close=lambda: closed.append(1)))
+    s.stop_task()
+    assert s.task is None and closed == [1]
+    s.task = SimpleNamespace(ex=SimpleNamespace(skill=SimpleNamespace(name="pick"), close=lambda: None))
+    with pytest.raises(RuntimeError):
+        s.stop_task()

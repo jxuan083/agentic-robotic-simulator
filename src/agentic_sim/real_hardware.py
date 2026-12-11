@@ -380,6 +380,15 @@ def fix_white_balance(active):
 
     wb = os.environ.get("D455_WB", "").strip()
     sensor = active.get_device().first_color_sensor()
+    # D455_EXPOSURE=<value> fixes the colour sensor's exposure (unset / "auto": auto exposure). 12/08 finals venue
+    # (black cloth table, warm light): auto exposure went to 166 and blew both trays out (v 253-255, pink and beige
+    # alike); 120 with D455_WB=3500 gave pink 174/60/201 and beige 13/10/180 (HSV), the table still dark.
+    exp = os.environ.get("D455_EXPOSURE", "").strip()
+    if not exp or exp == "auto":
+        sensor.set_option(rs.option.enable_auto_exposure, 1)
+    else:
+        sensor.set_option(rs.option.enable_auto_exposure, 0)
+        sensor.set_option(rs.option.exposure, float(exp))
     if not wb or wb == "auto":
         # the sensor keeps a fixed value across pipelines: switch auto back on (12/01: a 4600 K test stuck and the
         # blue blocks went undetected in the next drill)

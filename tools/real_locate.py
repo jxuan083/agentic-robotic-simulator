@@ -29,8 +29,10 @@ def capture(serial, width=640, height=480, fps=30, warmup=30):
     cfg.enable_device(serial)
     cfg.enable_stream(rs.stream.color, width, height, rs.format.bgr8, fps)
     pipeline = rs.pipeline()
-    pipeline.start(cfg)
+    active = pipeline.start(cfg)
     try:
+        from agentic_sim.real_hardware import fix_white_balance
+        fix_white_balance(active)   # D455_WB / D455_EXPOSURE, as every other D455 opener
         for _ in range(warmup):  # let auto exposure settle
             pipeline.wait_for_frames(2000)
         return np.asanyarray(pipeline.wait_for_frames(2000).get_color_frame().get_data()).copy()

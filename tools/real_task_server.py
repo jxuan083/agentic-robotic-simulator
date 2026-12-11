@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import threading
 import time
@@ -54,6 +55,7 @@ SEEN_KEYS = ("state", "height_mm", "size_mm", "top_size_mm", "top_xy", "yaw", "t
 
 
 IGNORE_OVER_M = 0.04  # a spot the operator called "not a hand": over-tray pixels this close to it do not block a look
+PLUSH_OVER_M = 0.10   # PARK_RELOOK: a start-pose occlusion over the beige tray this near the plush seen at park is it
 TRAY_MOVED_MM = 15     # a tray corner this far from TRAYS at the start: the task asks before it begins
 
 
@@ -141,6 +143,8 @@ class RealArm:
         self.plush_policy, self.plush_grasp_z = None, None
         self.plush_method = "act" if args.plush_policy else "program"   # the executor's progress label
         self.plushes, self.last_bgr = [], None                         # last scan's plush detections and image
+        self.plush_placed = False      # a plush was released at P0 this session (PARK_RELOOK: the start-pose looks miss it)
+        self.plush_beige = None        # where the last park look saw the plush in the beige tray (PARK_RELOOK)
         self.release_pct = None                                        # gripper opening that lets go of the held object
         self.driver = Driver(follower, term, run_dir(Path(args.route), "task"), hz=hz, drive_leader=False)
         self.driver.gripper_speed = 150.0
@@ -239,10 +243,32 @@ class RealArm:
         if occluded and ign and self.last_over and math.hypot(self.last_over["xy"][0] - ign["xy"][0],
                                                               self.last_over["xy"][1] - ign["xy"][1]) < IGNORE_OVER_M:
             occluded = False        # the operator said this spot is not a hand (the executor's occluded question)
+        relook = False
+        if os.environ.get("PARK_RELOOK"):
+            # 12/08 finals venue: from the start pose the raised arm hides the beige tray's near half in the image and
+            # its unmasked part (competition arm vs model) merges with a plush lying there: every start-pose look read
+            # "occluded" (the plush was asked for again and picked again). The park look, where the arm stays low,
+            # sees it: remember where it lies; at the start pose an occlusion over the beige tray near it is that
+            # plush. Back to park only while a placed plush has not been seen there yet.
+            if self.where == "park":
+                seen = [(p["x"], p["y"]) for p in plushes if p.get("tray") == "beige"]
+                self.plush_beige = seen[0] if seen else None
+            over = self.last_over or {}
+            if occluded and self.where == "start" and over.get("tray") == "beige":
+                if self.plush_beige is not None and math.hypot(over["xy"][0] - self.plush_beige[0],
+                                                               over["xy"][1] - self.plush_beige[1]) < PLUSH_OVER_M:
+                    occluded = False
+                elif self.plush_placed:
+                    relook = True
         k = float(info.get("depth_scale", 1.0))
         if abs(k - 1.0) > 0.03:   # the drift is corrected against the table; a large one is worth a look
             print(f"（D455 深度漂移 {(k - 1) * 100:+.1f}%，已依桌面校正；相機有沒有移動看 d455-restore 的標記比對）", flush=True)
         self.last_look = self._save_look(bgr, depth, arm, blocks, occluded)
+        if relook:
+            print("（起姿看不清米盤上的玩偶：回停放位再看一次）", flush=True)
+            self.plush_placed = False       # once: the park look records where it lies (or that it is not there)
+            self.home()
+            return self.scan()
         return blocks, not occluded, over_reason(info) if occluded else ""
 
     def _save_look(self, bgr, depth, arm, blocks, occluded) -> str:

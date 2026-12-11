@@ -674,7 +674,7 @@ def plan(intent: dict, st: dict, words, max_count: int, text: str = "", keep_del
         gap = {c: hw for c, hw in stock_gap(new, st).items() if c not in missing}
         if gap:    # said before the arm starts; the order goes out as it is (the tray may have changed since)
             have = "、".join(f"{words.color(c)} {h} 顆" for c, (h, w) in gap.items())
-            confirm += f"（備料盤目前只看到{have}，先送有的，不夠會再問你。）"
+            confirm += f"（上次看桌面時備料盤只有{have}，取料前會再看一次；不夠會再問你。）"   # 12/08: the red put out after that look was there
         return Action("send", confirm, "task_order", {"counts": items, "mode": mode}, k)
     if k == "order_pick":
         if guessed_colors(text, intent, st, words, context):     # 「我要最左邊那顆」: the model picked a colour

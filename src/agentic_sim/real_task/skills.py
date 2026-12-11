@@ -11,6 +11,8 @@ Hold accepts a cancel at any time (it never moves).
 
 from __future__ import annotations
 
+import os
+
 import threading
 import time
 
@@ -182,9 +184,29 @@ class RealPlace(RealSkill):
         err = self.arm.place(xy, phase=self.set_phase)
         if err:
             return {"error": err}
+        if self.tracker.colors[self.params["block"]] == "plush" and hasattr(self.arm, "plush_placed"):
+            self.arm.plush_placed = True     # the real arm's PARK_RELOOK: its verify look may need park (12/08)
         self.set_phase("verify")
         blocks, clear, reason = self.arm.scan()
+        if not self._landed(blocks) and os.environ.get("PARK_RELOOK") and getattr(self.arm, "at_start", lambda: False)():
+            # 12/08 finals venue: from the start pose the raised arm hides the beige tray's near half (P1, P2, P0) in
+            # the image: a blue placed at P2 read 40 mm off and 41 mm tall, the red at P1 not at all, so the place
+            # ended not_verified and the order asked for blue again. Not seen from there: look once more from park.
+            print("（起姿確認不到放下的東西：回停放位再看一次）", flush=True)
+            self.arm.home()
+            blocks, clear, reason = self.arm.scan()
         return {"blocks": blocks, "clear": clear}
+
+    def _target(self):
+        """(tray name, tracker tray, distance limit m) where the held block was put."""
+        limit = self.plush_verify_m() if self.tracker.colors[self.params["block"]] == "plush" else self.VERIFY_M
+        return (("pink", "storage") if self.params.get("tray") == "storage" else ("beige", "placement")) + (limit,)
+
+    def _landed(self, blocks) -> list:
+        b, xy = self.params["block"], self.params["xy"]
+        to_tray, _, limit = self._target()
+        return [d for d in blocks if d.get("tray") == to_tray and d["color"] == self.tracker.colors[b]
+                and ((d["x"] - xy[0]) ** 2 + (d["y"] - xy[1]) ** 2) ** .5 < limit]
 
     def finish(self, value):
         b = self.params["block"]
@@ -193,13 +215,13 @@ class RealPlace(RealSkill):
             self.holding = b                    # nothing moved: still holding (the arm raises at its lift)
             return self._finish("failed", value["error"])
         xy = self.params["xy"]
-        limit = self.plush_verify_m() if self.tracker.colors[b] == "plush" else self.VERIFY_M
-        near = [d for d in value["blocks"] if d.get("tray") == "beige" and d["color"] == self.tracker.colors[b]
-                and ((d["x"] - xy[0]) ** 2 + (d["y"] - xy[1]) ** 2) ** .5 < limit]
+        # the tray it went to: the beige one, or the pink one for a block taken back (12/08, REAL_NO_RETURN=0)
+        _, kind, _ = self._target()
+        near = self._landed(value["blocks"])
         self.holding = None
         if near:
             d = min(near, key=lambda d: (d["x"] - xy[0]) ** 2 + (d["y"] - xy[1]) ** 2)
-            self.tracker.move(b, (d["x"], d["y"]), "placement")
+            self.tracker.move(b, (d["x"], d["y"]), kind)
             self.evidence = {"landed_xy": [round(d["x"], 4), round(d["y"], 4)],
                              "slot_offset_mm": round(1000 * ((d["x"] - xy[0]) ** 2 + (d["y"] - xy[1]) ** 2) ** .5, 1)}
             return self._finish("succeeded")

@@ -1095,22 +1095,22 @@ def test_an_order_larger_than_the_tray_says_so_and_is_still_sent():
     st = dict(EMPTY_ST, storage={"red": 2, "blue": 3, "yellow": 2}, placement={})
     a = plan(I("order_total", [("red", 4), ("blue", 1)]), st, W, 8, "四顆紅色、一顆藍色")
     assert (a.kind, a.args) == ("send", {"counts": {"red": 4, "blue": 1}, "mode": "total"})
-    assert a.text == "好的，要 紅色 4、藍色 1。（備料盤目前只看到紅色 2 顆，先送有的，不夠會再問你。）"
+    assert a.text == "好的，要 紅色 4、藍色 1。（上次看桌面時備料盤只有紅色 2 顆，取料前會再看一次；不夠會再問你。）"
     assert plan(I("order_total", [("red", 2), ("blue", 1)]), st, W, 8, "兩紅一藍").text == "好的，要 紅色 2、藍色 1。"
     # what is delivered and what is in the hand count toward the order
     going = dict(st, active=True, state="running", storage={"red": 1}, placement={"red": 1},
                  holding={"block": 1, "color": "red"},
                  ledger={"revision": 1, "target": {"red": 2}, "delivered": {"red": 1}, "need": {"red": 1}, "over": {}})
     assert "會缺" not in plan(I("order_add", [("red", 1)]), going, W, 8, "再加一顆紅色").text      # 3 = 1 + 1 held + 1
-    assert "只看到紅色 2 顆" in plan(I("order_add", [("red", 2)]), going, W, 8, "再加兩顆紅色").text
+    assert "備料盤只有紅色 2 顆" in plan(I("order_add", [("red", 2)]), going, W, 8, "再加兩顆紅色").text
     # an empty storage tray with blocks already delivered is known to be empty; nothing seen at all is not judged
     empty = dict(going, storage={}, holding=None, placement={"red": 2},
                  ledger=dict(going["ledger"], delivered={"red": 2}, need={}))
-    assert "只看到藍色 0 顆" in plan(I("order_add", [("blue", 1)]), empty, W, 8, "再加一顆藍色").text
+    assert "備料盤只有藍色 0 顆" in plan(I("order_add", [("blue", 1)]), empty, W, 8, "再加一顆藍色").text
     assert "會缺" not in plan(I("order_total", [("red", 4)]), EMPTY_ST, W, 8, "四顆紅色").text
     # a colour the scene does not have at all keeps its own note
     a = plan(I("order_total", [("purple", 1), ("red", 3)]), st, W, 8, "一紫三紅")
-    assert "取料前會再看一次桌面" in a.text and "只看到紅色 2 顆" in a.text and "紫色 0" not in a.text
+    assert "取料前會再看一次桌面" in a.text and "備料盤只有紅色 2 顆" in a.text and "紫色 0" not in a.text
 
 
 

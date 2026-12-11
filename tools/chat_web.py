@@ -671,7 +671,7 @@ def main(argv=None) -> int:
         # 12/04: the real executor is always no_return (a held block is delivered or held until taken off), so the
         # model must know the hold / removed answers; free questions about the trays answered too (the finals
         # semantic table, tools/chat_eval.py --finals)
-        cfg.update(no_return=True, free_chat=True)
+        cfg.update(no_return=os.environ.get("REAL_NO_RETURN", "1") != "0", free_chat=True)   # REAL_NO_RETURN=0: Thor 12/08
     if a.base_url:
         cfg["llm"]["base_url"] = a.base_url
     if a.model:

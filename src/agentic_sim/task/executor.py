@@ -517,7 +517,8 @@ class TaskExecutor:
         options = tuple((self.cfg.get("shortage") or {}).get("options") or SHORTAGE_OPTIONS)
         # any colour left in the tray but the missing ones: one already in the order too (12/03: cyan out of reach,
         # 「換藍色」 with blue in the order was refused as an unknown colour)
-        candidates = [c for c in stock if c not in needed]
+        # never the plush (12/08 finals venue: 「還缺一黃，要換成柴犬玩偶的？」 — the one toy, already delivered once)
+        candidates = [c for c in stock if c not in needed and c != "plush"]
         txt = ("Delivered " + (", ".join(f"{n} {c}" for c, n in delivered.items()) or "nothing") +
                "; still missing " + ", ".join(f"{n} {c}" for c, n in needed.items()) +
                " and none left in the storage tray. Left there: " +

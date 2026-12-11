@@ -16,6 +16,8 @@ held until removed on site).
 
 from __future__ import annotations
 
+import math
+import os
 import time
 from types import SimpleNamespace
 
@@ -57,7 +59,9 @@ class CtrlStub:
 def real_task_config(arm, path: str = "configs/task.yaml", standby_after: int | None = None) -> dict:
     cfg = load(path)
     cfg["standby_after"] = standby_after
-    cfg["no_return"] = True
+    # REAL_NO_RETURN=0 (12/08 finals venue, Thor patch): take extra deliveries back to the pink tray (return_xy) instead
+    # of leaving them for the operator
+    cfg["no_return"] = os.environ.get("REAL_NO_RETURN", "1") != "0"
     cfg["observation"] = {**(cfg.get("observation") or {}), "snapshot": True}
     cfg["shortage"] = {**cfg["shortage"], "options": ["substitute", "wait"]}
     cfg["standby"] = {**(cfg.get("standby") or {}), "observe_after_s": 0.2}
@@ -357,6 +361,32 @@ class RealTaskExecutor(TaskExecutor):
         # 12/07: blocks left on the plush spot (P0): the arm picked the plush, then held it and asked for removal
         return self.tracker.colors[b] == PLUSH and getattr(self.arm, "plush_slot", None) is not None \
             and self.free_slot(b) is None
+
+    RETURN_MIN_R = 0.25     # 12/08: first tries nearer the base missed half the time on the competition arm
+
+    def return_xy(self, b: int):
+        """Where a block taken back (an extra delivery, a held block the order no longer needs) goes: a free spot in
+        the pink tray inside the safe grasp zone and at least RETURN_MIN_R from the base, the one farthest from the
+        other blocks. The simulator's executor puts it back at its start position; the real arm has none (12/08)."""
+        arm = getattr(self.arm, "cam", None) and self.arm
+        if not arm or "pink" not in (getattr(arm, "quads", None) or {}):
+            return None
+        q = np.asarray(arm.quads["pink"], float)
+        uv = np.array([(1 - a) * (1 - c) * q[0] + a * (1 - c) * q[1] + a * c * q[2] + (1 - a) * c * q[3]
+                       for a in np.linspace(0.12, 0.88, 12) for c in np.linspace(0.12, 0.88, 12)])
+        xys = arm.cam.on_plane(uv, 0.015)[:, :2]
+        others = [np.asarray(p[:2], float) for i, p in enumerate(self.obs.blocks) if i != b]
+        radius = 0.07 if self.color(b) == PLUSH else 0.05
+        best, gap = None, -1.0
+        for xy in xys:
+            r = math.hypot(*xy)
+            out = xy * (1 + 0.02 / r)          # 2 cm inside the zone: it will be picked from there again
+            if r < self.RETURN_MIN_R or not arm.reachable((float(out[0]), float(out[1]))):
+                continue
+            g = min((float(np.linalg.norm(xy - o)) for o in others), default=1.0)
+            if g > radius and g > gap:
+                best, gap = xy, g
+        return None if best is None else [float(best[0]), float(best[1])]
 
     def free_slot(self, b: int):
         if self.tracker.colors[b] == PLUSH:
