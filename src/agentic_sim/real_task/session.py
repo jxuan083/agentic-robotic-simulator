@@ -49,14 +49,20 @@ class RealSession:
         self.log(f"D455: storage {self.tracker.counts('storage')}, placement {self.tracker.counts('placement')}"
                  + ("" if clear else f" (unclear: {reason})"))
         t = self.tracker
-        blocks = [{"block": i, "color": c, "xy": [round(float(t.pos[i][0]), 4), round(float(t.pos[i][1]), 4)],
-                   "reachable": c == "plush" or bool(self.arm.reachable((float(t.pos[i][0]), float(t.pos[i][1]))))}
-                  for i, c in enumerate(t.colors) if t.tray[i] == "storage"]
         placed = [{"color": c, "xy": [round(float(t.pos[i][0]), 4), round(float(t.pos[i][1]), 4)]}
                   for i, c in enumerate(t.colors) if t.tray[i] == "placement"]
         return {"storage": t.counts("storage"), "placement": t.counts("placement"), "clear": clear, "reason": reason,
-                "placement_blocks": placed,
-                "storage_blocks": blocks, "pan_xy": [float(x) for x in self.arm.pan_xy]}   # the chat page's tray map
+                "placement_blocks": placed, **self.storage_view()}     # the chat page's tray map
+
+    def storage_view(self) -> dict:
+        """The pink tray's blocks as the last look saw them, before any order: the chat resolves 「最左邊那顆」 or
+        「全部夾完」 against them (the executor's pick_view once a task is open)."""
+        t = self.tracker
+        blocks = [{"block": i, "color": c, "xy": [round(float(t.pos[i][0]), 4), round(float(t.pos[i][1]), 4)],
+                   "reachable": c == "plush" or bool(self.arm.reachable((float(t.pos[i][0]), float(t.pos[i][1]))))}
+                  for i, c in enumerate(t.colors) if t.tray[i] == "storage"]
+        return {"storage_blocks": blocks, "pan_xy": [float(x) for x in self.arm.pan_xy],
+                "capacity": len(self.arm.slots)}
 
     def task_log(self) -> str | None:
         """The event log of the task about to start: the server's file for the first, then -2, -3, ... (the executor
@@ -71,6 +77,7 @@ class RealSession:
         ex = RealTaskExecutor(self.arm, self.tracker, real_task_config(self.arm, self.task_cfg, self.standby_after),
                               log=self.log, event_log=self.task_log())
         ex.hooks.append(lambda e: e["kind"] == "block_removed" and self.tracker.remove(e["block"]))
+        ex.seed_placement()
         self.task = SimpleNamespace(ex=ex)
         self.log("task started (real arm)")
 
@@ -79,7 +86,11 @@ class RealSession:
 
     def stop_task(self):
         """Forget the task (ledger, events); the chat's 重新開始. Only with the arm idle: a running routine would go on."""
-        if self.busy():
+        # A look (camera only, the arm still) may be dropped: 12/08 finals venue, waiting for a restock the executor
+        # looks every few seconds, a look was always running and 重新開始 was refused for 10 minutes. Its thread ends
+        # on its own; the next task's first look retries while the D455 is still open.
+        running = self.task.ex.skill if self.task is not None else None
+        if self.jog.active or (running is not None and getattr(running, "name", "") != "observe"):
             raise RuntimeError("手臂正在動作，等它做完再重新開始")
         if self.task is not None:
             self.task.ex.close()

@@ -92,6 +92,16 @@ class Ledger:
         self.accepted_extra = {}
         return self._event(t, "order", mode=mode, counts=counts)
 
+    def baseline(self, counts: dict, t: float) -> dict:
+        """What already lies in the placement tray when the task starts: wanted and delivered alike, so an order
+        "total" counts it, an "add" comes on top of it and a "total" that leaves a colour out makes it over. No new
+        revision (no order yet)."""
+        counts = {str(c): int(n) for c, n in (counts or {}).items() if int(n) > 0}
+        for c, n in counts.items():
+            self.target[c] = self.target.get(c, 0) + n
+            self.delivered[c] = self.delivered.get(c, 0) + n
+        return self._event(t, "baseline", counts=counts)
+
     def verified(self, color: str, delta: int, t: float, block: int | None = None) -> dict:
         """A placement (+1) or a retrieval (-1) confirmed by observation."""
         self.delivered[color] = self.delivered.get(color, 0) + int(delta)
@@ -122,6 +132,8 @@ class Ledger:
             k = e["kind"]
             if k == "order":
                 led.set_order(e["counts"], e["mode"], e["t"])
+            elif k == "baseline":
+                led.baseline(e["counts"], e["t"])
             elif k == "verified":
                 led.verified(e["color"], e["delta"], e["t"], e.get("block"))
             elif k == "accept_extra":

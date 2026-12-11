@@ -35,8 +35,8 @@ import time
 import uuid
 
 from agentic_sim.chat.llm import ServiceError
-from agentic_sim.chat.intent import (Action, asked_context, carry_pick_ref, plan, quick_turn, schema, state_for_prompt,
-                                      system_prompt)
+from agentic_sim.chat.intent import (Action, asked_context, carry_pick_ref, fast_intent, plan, quick_turn, schema,
+                                      state_for_prompt, system_prompt)
 from agentic_sim.chat.zh import Words
 
 
@@ -155,6 +155,8 @@ class ChatAgent:
             q0 = st.get("question")      # a choice owed first, or a follow-up open: the usual path decides
             quick = None if self.followup or (q0 and self.need_choice == q0["id"]) else \
                 quick_turn(text, st, self.words, shown)
+            if quick is None and not self.followup and not self.asked and self.pick:
+                quick = fast_intent(text, st, self.words)     # plain orders, selects, take-backs: no model wait
             try:
                 rep = SimpleNamespace(data=quick if isinstance(quick, dict) else {"intent": quick.intent}, model="rule",
                                       latency_s=0.0, usage=None) if quick else self._ask_model(text, st)

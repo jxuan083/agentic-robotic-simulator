@@ -141,8 +141,10 @@ def test_plush_order_goes_to_the_plush_pick_and_its_own_slot():
     assert line.startswith("正在用程式夾取") and "柴犬玩偶" in line and "積木" not in line
 
 
-def test_a_taken_plush_spot_stops_before_the_pick_and_goes_on_once_cleared():
-    """12/07: blocks left on P0; the arm picked the plush, then held it and asked for it to be taken off."""
+def test_a_taken_plush_spot_stops_before_the_pick_and_goes_on_once_cleared(monkeypatch):
+    """12/07: blocks left on P0; the arm picked the plush, then held it and asked for it to be taken off. The finals
+    rule (nothing taken back); with returns on, the block on P0 is extra and the arm takes it back first."""
+    monkeypatch.setenv("REAL_NO_RETURN", "1")
     from agentic_sim.chat.zh import Words
     from agentic_sim.config import load
     from agentic_sim.real_task.arm import FAKE_PLUSH_AT, FAKE_PLUSH_SLOT
@@ -157,7 +159,8 @@ def test_a_taken_plush_spot_stops_before_the_pick_and_goes_on_once_cleared():
     assert run_until(s, lambda: "slot_busy" in kinds(s))
     assert not any(e["kind"] == "skill_start" and e["skill"] == "pick" for e in ex.events)
     words = Words(load(ROOT / "configs/chat.yaml")["colors"])
-    assert "清空" in words.event(next(e for e in ex.events if e["kind"] == "slot_busy"))
+    # through the chat's event feed (12/08: slot_busy, late_verified, delivered_removed were left out of it)
+    assert "清空" in words.event(next(e for e in h.cmd_task_events()["events"] if e["kind"] == "slot_busy"))
     assert arm.remove("yellow", tray="beige")
     assert run_until(s, lambda: ex.state == "done")
     assert kinds(s).count("slot_busy") == 1
@@ -489,6 +492,40 @@ def test_a_delivered_block_taken_from_the_beige_tray_shows_in_the_order_and_is_s
     assert len([b for b in arm.blocks if b["color"] == "red" and b["y"] < 0]) == 1
 
 
+def test_blocks_already_in_the_beige_tray_count_toward_the_first_order():
+    """12/11 lab: after 重新開始 a blue and a red were still in the beige tray; 「one blue one red one dog」 sent another
+    blue and then asked for a red. What the last look saw there counts as wanted and delivered: a total needs only the
+    rest, an addition comes on top of it, and the chat says so."""
+    from agentic_sim.chat.zh import Words
+    from agentic_sim.config import load
+    from agentic_sim.real_task.arm import FAKE_PLUSH_AT
+    table = FINALS + [{"color": "plush", "x": FAKE_PLUSH_AT[0], "y": FAKE_PLUSH_AT[1], "yaw": 0.4}]
+    arm = FakeArm(table, seconds=0.01)
+    arm.add("blue", arm.slots[0])
+    arm.add("red", arm.slots[1])
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_scan()                                         # the chat looks when it opens and on 重新開始
+    h.cmd_task_order(counts={"blue": 1, "red": 1, "plush": 1}, mode="total")
+    ex = s.task.ex
+    assert run_until(s, lambda: ex.state == "done", timeout=30)
+    picked = [e["color"] for e in ex.events if e["kind"] == "skill_start" and e["skill"] == "pick"]
+    assert picked == ["plush"] and ex.question is None
+    words = Words(load(ROOT / "configs/chat.yaml")["colors"])
+    base = next(e for e in h.cmd_task_events()["events"] if e["kind"] == "baseline")
+    assert "米盤上原本就有" in words.event(base) and "藍色 1" in words.event(base)
+
+    arm = FakeArm(FINALS, seconds=0.01)                  # 「再一顆藍色」 on top of the blue already there
+    arm.add("blue", arm.slots[0])
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_scan()
+    h.cmd_task_order(counts={"blue": 1}, mode="add")
+    assert run_until(s, lambda: s.task.ex.state == "done", timeout=30)
+    assert s.task.ex.ledger.delivered == {"blue": 2}
+    assert len([b for b in arm.blocks if b["color"] == "blue" and b["y"] < 0]) == 2
+
+
 def test_a_delivered_block_taken_away_with_none_left_asks_the_shortage_question():
     arm = FakeArm([{"color": "red", "x": 0.22, "y": 0.15}], seconds=0.01)
     s = RealSession(arm, log=lambda *a: None)
@@ -585,3 +622,100 @@ def test_a_delivered_plush_a_look_misses_now_and_then_is_not_taken_for_gone():
     assert run_until(s, lambda: ex.state == "done")
     assert run_until(s, lambda: n[0] >= 6, timeout=60)
     assert "delivered_removed" not in kinds(s) and ex.ledger.delivered == {"plush": 1}
+
+
+def test_a_reset_is_not_refused_while_only_a_look_runs():
+    import pytest
+    """12/08 finals venue: waiting for a restock the executor looks every few seconds, 重新開始 was refused for 10 min."""
+    from types import SimpleNamespace
+    from agentic_sim.real_task.session import RealSession
+    s = RealSession.__new__(RealSession)
+    s.jog = SimpleNamespace(active=False)
+    closed = []
+    s.task = SimpleNamespace(ex=SimpleNamespace(skill=SimpleNamespace(name="observe"), close=lambda: closed.append(1)))
+    s.stop_task()
+    assert s.task is None and closed == [1]
+    s.task = SimpleNamespace(ex=SimpleNamespace(skill=SimpleNamespace(name="pick"), close=lambda: None))
+    with pytest.raises(RuntimeError):
+        s.stop_task()
+
+
+def _extra_red_taken_back(monkeypatch, arm):
+    """An order for one red, then one blue instead (REAL_NO_RETURN=0): the red is extra and goes back."""
+    monkeypatch.setenv("REAL_NO_RETURN", "0")
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"red": 1}, mode="total")
+    ex = s.task.ex
+    assert run_until(s, lambda: ex.ledger.delivered.get("red") == 1)
+    ex.return_xy = lambda b: [0.40, 0.22]          # a free pink spot (the real arm picks one from the camera)
+    h.cmd_task_order(counts={"blue": 1}, mode="total")
+    assert run_until(s, lambda: ex.state == "done")
+    retrieves = [e for e in ex.events if e["kind"] == "skill_start" and e["skill"] == "pick"
+                 and e.get("purpose") == "retrieve"]
+    return s, h, ex, retrieves
+
+
+def test_a_retrieve_that_misses_twice_gives_up_instead_of_gripping_on():
+    """12/08 finals venue: the retrieve kept gripping at the red's old beige spot past block_skipped."""
+    import pytest
+    from agentic_sim.chat.zh import Words
+    from agentic_sim.config import load
+    mp = pytest.MonkeyPatch()
+    try:
+        s, h, ex, retrieves = _extra_red_taken_back(mp, FakeArm(FINALS, seconds=0.01))   # the fake picks pink only
+    finally:
+        mp.undo()
+    assert len(retrieves) == 2 and kinds(s).count("retrieve_given_up") == 1
+    assert ex.ledger.delivered == {"red": 1, "blue": 1} and "block_skipped" not in kinds(s)
+    words = Words(load(ROOT / "configs/chat.yaml")["colors"])
+    line = words.event(next(e for e in h.cmd_task_events()["events"] if e["kind"] == "retrieve_given_up"))
+    assert "拿走" in line and "粉盤" not in line
+
+
+def test_a_return_not_seen_in_the_pink_tray_is_not_picked_again_from_the_beige():
+    """12/08 15:48: the red went back to the pink tray, the look did not see it there, and the executor took it for
+    still in the beige tray: missed, missed, ... at the old spot."""
+    import pytest
+
+    class Arm(FakeArm):
+        def pick(self, block, phase=None):     # the real arm takes it from the beige tray too
+            with self._lock:
+                there = [b for b in self.blocks if self._tray(b) == "beige" and b["color"] == block["color"]]
+                if there:
+                    self.blocks.remove(there[0])
+            if not there:
+                return super().pick(block, phase)
+            self._move("grasp", phase, "descend")
+            self.held, self.gripper = there[0], "closed"
+            self._move("lift", phase, "lift")
+            return True, {"gripper_pct": 17.0}
+
+        def place(self, xy, phase=None):       # back in the pink tray, the look does not see it
+            if xy[1] > 0:
+                self.held, self.gripper = None, "open"
+                self._move("start", phase, "retreat")
+                return None
+            return super().place(xy, phase)
+
+    mp = pytest.MonkeyPatch()
+    try:
+        s, h, ex, retrieves = _extra_red_taken_back(mp, Arm(FINALS, seconds=0.01))
+    finally:
+        mp.undo()
+    assert len(retrieves) == 1
+    assert [e.get("reason") for e in ex.events if e["kind"] == "retrieve_given_up"] == ["not_verified"]
+
+
+def test_a_substitute_colour_takes_the_place_of_the_blocks_not_of_the_plush():
+    """12/08 finals venue: blue and the plush short, 「換成黃色」 asked for yellow 2 and dropped the plush."""
+    arm = FakeArm(FINALS, seconds=0.01)
+    s = RealSession(arm, log=lambda *a: None)
+    h = RealHandler(s, fake=True)
+    h.cmd_task_order(counts={"blue": 3, "plush": 1}, mode="total")
+    assert run_until(s, lambda: s.task.ex.question is not None)
+    q = h.cmd_task_state()["question"]
+    assert q["missing"] == {"blue": 1, "plush": 1} and "plush" not in q["substitute_candidates"]
+    h.cmd_task_answer(id=q["id"], choice="substitute", color="yellow")
+    assert run_until(s, lambda: s.task.ex.ledger.delivered.get("yellow") == 1)
+    assert s.task.ex.ledger.target == {"blue": 2, "yellow": 1, "plush": 1}

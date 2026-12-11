@@ -247,9 +247,10 @@ def test_model_service_down_sends_nothing():
     w = FakeWorld(["red"])
     srv = FakeServer(w)
     agent = ChatAgent(srv, Down(), CFG)
-    assert "沒有送出" in agent.handle("我要一顆紅色")[0]
+    assert "沒有送出" in agent.handle("紅色那種的來一點")[0]       # one only the model reads
     w.step()
     assert w.ex.ledger.revision == 0
+    assert agent.handle("我要一顆紅色")[0].startswith("好的")       # a plain order needs no model (12/11)
 
 
 def test_inactive_state_lists_scene_colours():
@@ -849,6 +850,9 @@ def test_finals_chat_after_a_done_order_standby_and_free_questions():
     assert plan(I("status"), DONE, W, 8).text.endswith("相機最近一次看到：米盤 黃色 1、藍色 1，粉盤 藍色 1、紅色 1。")
     assert plan(I("chat", reply="米盤上有一顆黃色和一顆藍色。"), DONE, W, 8).text == "米盤上有一顆黃色和一顆藍色。"
     assert "請直接下單" in plan(I("chat", reply="好的，我來幫你夾紅色。"), DONE, W, 8).text
+    # 12/11 lab, qwen3.5: the answer came back as {"chat": ...} without an intent and was dropped for 「沒有理解」
+    a = plan({"chat": "已交付藍色 1、紅色 1，還差柴犬玩偶 1。"}, DONE, W, 8, "what are you doing")
+    assert (a.kind, a.reply, a.text) == ("say", "info", "已交付藍色 1、紅色 1，還差柴犬玩偶 1。")
     assert "chat" not in schema(list(CFG["colors"]), 8)["properties"]["intent"]["enum"]
     assert "chat" in schema(list(CFG["colors"]), 8, free_chat=True)["properties"]["intent"]["enum"]
 
@@ -1095,22 +1099,23 @@ def test_an_order_larger_than_the_tray_says_so_and_is_still_sent():
     st = dict(EMPTY_ST, storage={"red": 2, "blue": 3, "yellow": 2}, placement={})
     a = plan(I("order_total", [("red", 4), ("blue", 1)]), st, W, 8, "四顆紅色、一顆藍色")
     assert (a.kind, a.args) == ("send", {"counts": {"red": 4, "blue": 1}, "mode": "total"})
-    assert a.text == "好的，要 紅色 4、藍色 1。（備料盤目前只看到紅色 2 顆，先送有的，不夠會再問你。）"
+    assert a.text == "好的，要 紅色 4、藍色 1。（上次看桌面時備料盤只有紅色 2 顆，取料前會再看一次桌面；不夠會再問你。）"
     assert plan(I("order_total", [("red", 2), ("blue", 1)]), st, W, 8, "兩紅一藍").text == "好的，要 紅色 2、藍色 1。"
     # what is delivered and what is in the hand count toward the order
     going = dict(st, active=True, state="running", storage={"red": 1}, placement={"red": 1},
                  holding={"block": 1, "color": "red"},
                  ledger={"revision": 1, "target": {"red": 2}, "delivered": {"red": 1}, "need": {"red": 1}, "over": {}})
     assert "會缺" not in plan(I("order_add", [("red", 1)]), going, W, 8, "再加一顆紅色").text      # 3 = 1 + 1 held + 1
-    assert "只看到紅色 2 顆" in plan(I("order_add", [("red", 2)]), going, W, 8, "再加兩顆紅色").text
+    assert "備料盤只有紅色 2 顆" in plan(I("order_add", [("red", 2)]), going, W, 8, "再加兩顆紅色").text
     # an empty storage tray with blocks already delivered is known to be empty; nothing seen at all is not judged
     empty = dict(going, storage={}, holding=None, placement={"red": 2},
                  ledger=dict(going["ledger"], delivered={"red": 2}, need={}))
-    assert "只看到藍色 0 顆" in plan(I("order_add", [("blue", 1)]), empty, W, 8, "再加一顆藍色").text
+    assert "備料盤只有藍色 0 顆" in plan(I("order_add", [("blue", 1)]), empty, W, 8, "再加一顆藍色").text
     assert "會缺" not in plan(I("order_total", [("red", 4)]), EMPTY_ST, W, 8, "四顆紅色").text
     # a colour the scene does not have at all keeps its own note
     a = plan(I("order_total", [("purple", 1), ("red", 3)]), st, W, 8, "一紫三紅")
-    assert "取料前會再看一次桌面" in a.text and "只看到紅色 2 顆" in a.text and "紫色 0" not in a.text
+    assert "取料前會再看一次桌面" in a.text and "備料盤只有紅色 2 顆" in a.text and "紫色 0" not in a.text
+    assert a.text.count("再看一次") == 1      # 12/08: one note, not two (a colour not seen and one short)
 
 
 

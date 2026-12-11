@@ -111,6 +111,8 @@ class Words:
     # ---- executor events -> reports (None = not reported in the chat) ---------------------------------
     def event(self, e: dict) -> str | None:
         k = e["kind"]
+        if k == "baseline":              # 12/11: what lay in the beige tray before the first order counts toward it
+            return f"米盤上原本就有 {self.counts(e['counts'])}，算進這次的需求（當作已送達）。"
         if k == "order":
             return f"需求已生效（第 {e['rev']} 版）：{self.counts(e['ledger']['target'])}。"
         if k == "question":
@@ -166,6 +168,12 @@ class Words:
             more = f"另外還有 {e['reachable_left']} 顆夾得到。" if e.get("reachable_left") else ""
             return (f"{REF_ZH.get(e.get('ref'), '')}那顆{self.item(e['color'])}在手臂範圍外，夾不到，"
                     f"已從需求拿掉這一顆。{more}")
+        if k == "retrieve_given_up":     # 12/08: the arm kept gripping at the old beige spot; now it stops once
+            if e.get("reason") == "not_verified":
+                return (f"{self.item(e['color'])}放回粉盤後相機確認不到，不會再從米盤夾它。"
+                        f"米盤上如果還有多的{self.item(e['color'])}，請拿走。")
+            return (f"{self.item(e['color'])}從米盤取回沒夾到，不再試。"
+                    f"米盤上多的{self.item(e['color'])}請拿走，或改需求把它算進去。")
         if k == "block_skipped":
             return (f"[進度] ⚠ {self.item(e['color'])}夾了 {e.get('attempts')} 次都沒夾到，先跳過、改夾別顆"
                     f"（它還在粉盤，俯視圖橘框；擺正後說「看一下桌面」會再試）。")
@@ -226,6 +234,9 @@ class Words:
         text = "；".join(parts) + ("。已完成。" if st.get("state") == "done" else "。")
         if st.get("waiting_operator"):
             text += " 手臂在停放位待命，處理完請說「好了，繼續」。"
+        elif st.get("state") == "waiting" and led.get("need") and not st.get("question"):
+            # 12/11 lab: after 等補料 the arm waited at park in silence, and 「繼續」 said only that it was not on standby
+            text += f" 手臂在停放位等補料（{self.counts(led['need'])}），每隔幾秒看一次備料盤，補上就會自己接著夾。"
         if st.get("question"):
             text += " 待回答：" + self.question(st["question"])
         return text + self.trays(st)

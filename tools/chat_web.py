@@ -351,6 +351,9 @@ class WebChat:
             try:
                 self._control("task_continue")
             except RemoteError:
+                st = self._control("task_state")
+                if st.get("active") and st.get("state") == "waiting" and (st.get("ledger") or {}).get("need"):
+                    return ["手臂不是在待命，是在等補料，不用按繼續。" + w.status(st)]
                 return ["手臂沒有在待命，不用繼續。"]
             return ["[系統] 好的，手臂重新看備料盤後繼續。"]
         if name == "reset":
@@ -668,10 +671,9 @@ def main(argv=None) -> int:
     os.chdir(ROOT)
     cfg = load(a.config)
     if a.backend == "real":
-        # 12/04: the real executor is always no_return (a held block is delivered or held until taken off), so the
-        # model must know the hold / removed answers; free questions about the trays answered too (the finals
-        # semantic table, tools/chat_eval.py --finals)
-        cfg.update(no_return=True, free_chat=True)
+        # REAL_NO_RETURN=1 (the finals rule): a held block is delivered or held until taken off, so the model must know
+        # the hold / removed answers. Free questions about the trays are answered either way (tools/chat_eval.py --finals)
+        cfg.update(no_return=os.environ.get("REAL_NO_RETURN", "0") == "1", free_chat=True)   # 1: the finals rule
     if a.base_url:
         cfg["llm"]["base_url"] = a.base_url
     if a.model:

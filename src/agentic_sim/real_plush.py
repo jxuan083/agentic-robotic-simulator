@@ -184,7 +184,13 @@ def arm_mask(depth_m, cam, segments, rings=8, grow_px=5):
 
 TAN_TOP = 0.4                  # share of the dog's tan at the top (sitting 0.87-1.00, the tram's end on top 0-0.02)
 SIDE_MAX_MM = 70.0             # on its side 63-65 mm (12/01); tilted at random 77-91
-SITTING_MIN_MM = 88.0          # sitting stands on the rigid tram floor: 95 mm every time; lower is tilted
+# Below this height the plush is tilted whatever its top shows; from here up the colour at the top decides. Sitting
+# reads ~95 mm in the lab (rigid tram floor). 12/08 finals venue (black cloth, warm light): a sitting plush read
+# 84.2-87.3 mm with the dog's tan on top (0.91-1.00) and was taken for tilted at 88 (all 6 plush misses there were the
+# tilted grasp on a sitting plush); the tilted ones read 80.5-80.6 with no tan on top. 83 (the default since 12/11):
+# the lab's 72 plush frames of 12/07 keep every judgement (tilted 85-89 mm, tan on top <= 0.02) and the venue's are
+# all right. D455_SITTING_MIN_MM overrides it.
+SITTING_MIN_MM = float(os.environ.get("D455_SITTING_MIN_MM", 83.0))
 
 
 def rest_state(head_xy, z_top, height_mm, bgr, cam, half_px=7) -> str:

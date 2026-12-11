@@ -145,21 +145,25 @@ def log_failure(session, episode, target, style, held, why, path=None):
                              "why": why, "style": style}, ensure_ascii=False) + "\n")
 
 
-def snapshot(read, cam, quads, frames=6, plushes=None, arm=None):
+def snapshot(read, cam, quads, frames=6, plushes=None, arm=None, last=None):
     """D455 detection over a few aligned frames: a block counts when at least half of the frames show it (the same
     colour within MATCH_M), at the median position, yaw by the 4-fold circular mean. 11/30: only the last frame's
     blocks counted, so a block one frame missed (colour just over the tolerance, a depth hole) vanished from the
     scan and the task server saw red and yellow come and go. The plush toy is found first and its parts are not
     blocks (agentic_sim.real_plush); with a list as plushes, the plushes of the last frame are appended to it
-    (positions: median over the frames). arm: the arm's segments when it is in the view (real_plush.scene)."""
+    (positions: median over the frames). arm: the arm's segments when it is in the view (real_plush.scene).
+    last: a dict given gets the last frame (bgr, depth) and its scene info, so a caller needs no extra read."""
     from agentic_sim.real_plush import scene
+    for _ in range(3):              # the first frames after the start settle the exposure: read, not detected
+        read()
     seen, toys = [], []
-    for _ in range(frames + 3):
+    for _ in range(frames):
         bgr, depth = read()
-        blocks, found, _, _ = scene(bgr, depth, cam, quads, arm=arm)
+        blocks, found, _, info = scene(bgr, depth, cam, quads, arm=arm)
         seen.append(blocks)
         toys.append(found)
-    seen, toys = seen[3:], toys[3:]
+    if last is not None:
+        last.update(bgr=bgr, depth=depth, info=info)
     if plushes is not None:
         # 12/04 evening: the plush only from the last frame; a frame that missed it made a delivered plush "gone" from
         # the beige tray. Now like the blocks: seen in at least half of the frames (each frame's nearest within 3 cm)
@@ -476,6 +480,9 @@ def main(argv=None):
                          "each round)")
     ap.add_argument("--no-takeover", action="store_true",
                     help="do not open the leader (no manual demonstration after a scripted miss)")
+    ap.add_argument("--takeover-test", action="store_true",
+                    help="every block goes straight to the leader demonstration a scripted miss leads to (tests the "
+                         "hand-over: follower at the start pose, leader aligned, c, the program places)")
     args = ap.parse_args(argv)
     return run(args)
 
@@ -512,9 +519,13 @@ def run(args):
                  "Esc 隨時原地暫停。")
         if term.choose("y 開始（開扭力）／n 離開", {"y": "開始", "n": "離開"}) != "y":
             return 0
+        if args.takeover_test and args.no_takeover:
+            raise SystemExit("--takeover-test needs the leader (leave out --no-takeover)")
         with_leader = not args.no_takeover and leader_connected(args.config)
         if not args.no_takeover and not with_leader:
             term.say("沒有偵測到 leader：自動失敗時不能改手動示範（只能補放後繼續）。")
+            if args.takeover_test:
+                return 1
         with real_devices(args.config, "right", leader=with_leader) as (hand, follower, refs, hz):
             check_calibration(data, refs, leader=False)
             if hand is not None:
@@ -721,6 +732,11 @@ def run(args):
                     root = session / "episodes" / f"S{number:04}"
                     u, v = target["pixel"]
                     local = cv2.perspectiveTransform(np.array([[[u, v]]], np.float32), H_pink)[0, 0]
+                    if args.takeover_test:      # the hand-over after a miss, without waiting for one
+                        term.say(f"接手測試：{target['color']} x {target['x'] * 1000:.0f} y {target['y'] * 1000:.0f} mm，"
+                                 "不跑程式夾取，直接用 leader 示範這一顆。")
+                        slot_k += takeover(target, local, slot_k, "takeover-test", style)
+                        continue
                     term.say(f"S{number:04}：{target['color']} x {target['x'] * 1000:.0f} y {target['y'] * 1000:.0f} mm "
                              f"yaw {math.degrees(target['yaw']):.0f}°；偏心 {np.round(style['offset_mm'], 0).tolist()} mm、"
                              f"偏角 {style['yaw_err_deg']:.0f}°、{style['approach_s']:.1f} s")

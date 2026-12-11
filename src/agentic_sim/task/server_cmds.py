@@ -23,7 +23,8 @@ from agentic_sim.task.ledger import MODES
 
 # events a client (chat layer) needs; phase events stay on the simulator panel. skill_start: the chat's progress lines
 REPORT_EVENTS = ("skill_start", "pick_target", "pick_rejected", "order", "order_rejected", "question", "question_dropped", "answer", "answer_rejected", "over_delivery", "block_removed", "verified",
-                 "uncertain", "dropped", "block_skipped", "task_done", "skill_done",
+                 "uncertain", "dropped", "block_skipped", "retrieve_given_up", "task_done", "skill_done",
+                 "slot_busy", "late_verified", "not_delivered", "delivered_removed", "baseline",   # real arm: the chat says them (12/08: never reached it)
                  "waiting_operator", "operator_continue", "round_time")     # real arm: the finals standby (the chat says how to go on)
 
 
@@ -100,6 +101,8 @@ class TaskCommands:
             tracker = getattr(s, "tracker", None)      # real arm: what the D455 saw in the beige tray too
             if tracker is not None:
                 out["placement"] = tracker.counts("placement")
+            if hasattr(s, "storage_view") and getattr(s, "tracker", None) is not None and len(s.tracker):
+                out.update(s.storage_view())
             return out
         return {"active": True, **s.task.ex.view(), **s.task.ex.pick_view(), "cancels": s.task.ex.cancels}
 

@@ -37,8 +37,19 @@ TOP_BAND = 0.008
 MOUNT_TABLE_Z = -0.0016      # the table in the mount frame (tools/finals_calib.py TABLE_Z): the depth is scaled so the
                              # table lies here (table_scale) and a z_top is the height over it plus this
 SEED_LOW = 0.018             # a block-coloured seed may start this low (blurred tops in dim light)
+# D455_SEED_LOW_MM: 12/08 finals venue (black cloth, warm light) block tops in the pink tray's middle read 13-17 mm and
+# were missed; 15 mm found them in 11 saved frames with no extra block, 14 mm already took the pink floor for red.
+SEED_LOW = float(os.environ.get("D455_SEED_LOW_MM", SEED_LOW * 1000)) / 1000
+# D455_RED_MIN_SAT: 12/08 finals venue, warm light: the pink tray and its rim (S 60-85) sit within COLOR_TOL of the site's
+# red (S 132) and the right rim sometimes read as a red block; the red blocks there read S 128-177. 0 = off.
+RED_MIN_SAT = float(os.environ.get("D455_RED_MIN_SAT", 0))
 LOW_SEED_CLEAR_M = 0.050     # ... when nothing taller than this is within 5 px (a gripper's tips are not blocks)
 OVER_M, OVER_PX = 0.050, 400   # tray pixels higher than this: something over the trays may hide blocks
+# D455_OVER_PX: a site whose trays sit close to the park pose. 12/08 finals venue: the parked arm's wrist and jaw stood
+# over the trays' near corners (outside the rounded trays, inside their corner quads): 497 px at park, so every look
+# read occluded; a hand over a tray is thousands of pixels at this camera height. Masking the arm at park instead
+# (real_plush.scene arm=) left an unmasked arm part that read as a tilted plush on the competition arm.
+OVER_PX = int(os.environ.get("D455_OVER_PX", OVER_PX))
 SPLIT_M = 0.048             # a same-colour part longer than this is two or more touching blocks
 SIDE_M = (0.016, 0.042)      # accepted rectangle sides  # 16: far, dark (blue) tops lose ~8 mm to depth edge smoothing
 MIN_PX = 15                  # a seed: depth smoothing can leave a dark top only a few pixels over TOP_MIN
@@ -89,6 +100,8 @@ def classify(hsv):
             best = (name, d)
     if s < MIN_SAT or v < MIN_VAL:  # grey / white (rims, the arm) or black (grippers, cables, shadow):
         return ("unknown", best[1])  # the palette's least saturated (purple) is S 65+, darkest (dark green) V 99+
+    if best[0] == "red" and s < RED_MIN_SAT:   # the pink tray / its rim under a warm light (D455_RED_MIN_SAT)
+        return ("unknown", best[1])
     return best if best[1] <= COLOR_TOL else ("unknown", best[1])
 
 
@@ -229,11 +242,17 @@ def _block_coloured(hsv, refs):
     """Pixels whose nearest reference colour is within COLOR_TOL (saturated and bright enough): any block colour."""
     px = hsv.astype(np.float32)
     best = np.full(px.shape[:2], np.inf, np.float32)
-    for rh, rs, rv in refs:
+    which = np.zeros(px.shape[:2], np.int16)
+    for i, (rh, rs, rv) in enumerate(refs):
         dh = np.abs(px[..., 0] - rh)
         dh = np.minimum(dh, 180 - dh) / 12.0 * np.minimum(1.0, px[..., 1] / 90.0)
-        best = np.minimum(best, dh ** 2 + ((px[..., 1] - rs) / 90.0) ** 2 + ((px[..., 2] - rv) / 110.0) ** 2)
-    return (best <= COLOR_TOL ** 2) & (px[..., 1] >= MIN_SAT) & (px[..., 2] >= MIN_VAL)
+        d = dh ** 2 + ((px[..., 1] - rs) / 90.0) ** 2 + ((px[..., 2] - rv) / 110.0) ** 2
+        which = np.where(d < best, i, which)
+        best = np.minimum(best, d)
+    ok = (best <= COLOR_TOL ** 2) & (px[..., 1] >= MIN_SAT) & (px[..., 2] >= MIN_VAL)
+    if RED_MIN_SAT > 0 and len(refs) == len(COLOR_REF):        # refs in COLOR_REF order (detect)
+        ok &= ~((which == list(COLOR_REF).index("red")) & (px[..., 1] < RED_MIN_SAT))
+    return ok
 
 
 def _short_side(cam, us, vs, z):
@@ -506,6 +525,26 @@ def draw(bgr, cam: Camera, blocks, *, selected=None, quads=None, rejected=(), ar
         cv2.putText(img, s, (8, 18 + 16 * j), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 3)
         cv2.putText(img, s, (8, 18 + 16 * j), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
     return img
+
+
+DEPTH_FAR_M = 1.0          # the table is ~0.6 m from the camera: nothing around the trays reads farther
+DEPTH_FAR_MAX = 0.01       # share of far pixels around the trays above which the depth image is broken
+DEPTH_AROUND_PX = 80       # around the trays: their quads grown by this much
+
+
+def depth_far_share(depth_m, quads, grow_px=DEPTH_AROUND_PX) -> float:
+    """Share of the depth pixels on and around the trays that read farther than DEPTH_FAR_M. 12/11 lab: from one
+    look to the next the D455 depth went bad (a D455 on USB 2.1 with a flaky cable) and stayed so until the camera
+    was plugged in again: blocky patches read 1-40 m, the trays and the plush in the beige tray gone (0 of 14 looks
+    found it, 49 of 49 before), while the colour image looked fine. 1248 good looks that day: 0.0000; broken:
+    0.042-0.85."""
+    m = np.zeros(depth_m.shape[:2], np.uint8)
+    for q in (quads or {}).values():
+        cv2.fillPoly(m, [np.asarray(q, np.int32)], 1)
+    if not m.any():
+        return 0.0
+    m = cv2.dilate(m, np.ones((2 * grow_px + 1, 2 * grow_px + 1), np.uint8)).astype(bool)
+    return float((depth_m[m] > DEPTH_FAR_M).mean())
 
 
 def open_aligned(serial: str, width=640, height=480, fps=30):
